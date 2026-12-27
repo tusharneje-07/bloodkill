@@ -890,6 +890,42 @@ test "unreadable scan paths are counted and do not abort scanning" {
     }
 }
 
+test "scanner ignores symbolic links during discovery and size walks" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all("/fixture/node_modules/pkg")?
+        std.sys.Fs.write("/fixture/node_modules/pkg/real", b"abc")?
+        std.sys.Fs.make_dir_all("/fixture/outside/node_modules/pkg")?
+        std.sys.Fs.write("/fixture/outside/node_modules/pkg/hidden", b"a much larger linked payload")?
+        std.sys.Fs.symlink("/fixture/outside", "/fixture/alias")?
+        std.sys.Fs.symlink("/fixture/outside", "/fixture/node_modules/external")?
+        let config = defaults()
+        config.excludes.push("/fixture/outside")
+        let result = scan("/fixture", ScanState { matches: Vec.new<Match>(), seen: Set.new<str>(), directories: 0, errors: 0 }, config)
+        assert result.matches.len() == 1
+        assert result.matches[0].path == "/fixture/node_modules"
+        assert result.matches[0].size == 3
+    }
+}
+
+@target(os: "linux")
+test "hard-linked files are counted once within a dependency directory" {
+    provide { std.sys.Host } {
+        let temp = std.test.TempDir.new()?
+        let root = temp.path()
+        defer { std.test.TempDir.close_quiet(move temp) }
+        let dependency = std.path.join(root, "node_modules")
+        let package = std.path.join(dependency, "pkg")
+        let source = std.path.join(package, "first")
+        let alias = std.path.join(package, "second")
+        std.sys.Fs.make_dir_all(package)?
+        std.sys.Fs.write(source, b"payload")?
+        std.sys.Fs.link_os(std.path.OsPath.from_str(source), std.path.OsPath.from_str(alias))?
+        let measured = size_dir(dependency, ScanState { matches: Vec.new<Match>(), seen: Set.new<str>(), directories: 0, errors: 0 })
+        assert measured.0 == 7
+        assert measured.1 == 1
+    }
+}
+
 test "parallel size calculation preserves matches and exact per-directory sizes" {
     provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
         std.sys.Fs.make_dir_all("/fixture/one/node_modules/pkg")?
