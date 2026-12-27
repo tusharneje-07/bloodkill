@@ -780,3 +780,28 @@ main() {
 }
 
 main "$@"
+
+# When run from the BloodKill checkout, continue by building and installing the
+# application. Invoked elsewhere, this remains the upstream Blood toolchain
+# installer. This keeps the checkout's installation entry point singular.
+if [ -f package.blood ] && [ -f main.blood ] && [ -f workspace.blood ]; then
+  if [ -n "${BLOOD_HOME:-}" ]; then
+    blood_cmd="$BLOOD_HOME/bin/blood"
+  elif [ -n "${HOME:-}" ] && [ -x "$HOME/.blood/bin/blood" ]; then
+    blood_cmd="$HOME/.blood/bin/blood"
+  else
+    blood_cmd=$(command -v blood || true)
+  fi
+  [ -n "$blood_cmd" ] && [ -x "$blood_cmd" ] || die "Blood toolchain installed, but blood was not found"
+  command -v clang >/dev/null 2>&1 || die "Clang 16 or newer is required to build BloodKill"
+  app_root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+  app_dest=${BLOODKILL_INSTALL_DIR:-${HOME:?HOME is not set}/.local/bin}
+  case "$app_dest" in /*) ;; *) die "BLOODKILL_INSTALL_DIR must be an absolute path" ;; esac
+  mkdir -p "$app_dest"
+  say "Building BloodKill from $app_root ..."
+  (cd "$app_root" && "$blood_cmd" build --release -o "$app_dest/bloodkill.new") || die "BloodKill build failed"
+  chmod 0755 "$app_dest/bloodkill.new"
+  mv -f "$app_dest/bloodkill.new" "$app_dest/bloodkill"
+  say "Installed BloodKill to $app_dest/bloodkill"
+  case ":${PATH:-}:" in *":$app_dest:"*) ;; *) say "Add to PATH: export PATH=\"$app_dest:\$PATH\"" ;; esac
+fi

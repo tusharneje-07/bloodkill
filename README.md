@@ -20,15 +20,15 @@ The repository currently contains the verified scanner milestone:
 - revalidation of directory type and device/inode identity before removal;
 - Blood VM tests for scanner and deletion guards.
 
-Parallel traversal and the native benchmark suite are subsequent milestones.
+Parallel traversal, cross-tool comparisons, and full resource telemetry remain
+open performance milestones. The current benchmark reports measured local
+discovery-only and combined scan timings without comparative claims.
 
 ## Build
 
 Blood is pre-alpha and requires the matching toolchain plus Clang 16+:
 
-    curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
-    sh install.sh
-    export PATH="$HOME/.blood/bin:$PATH"
+    ./install.sh
 
 Then:
 
@@ -36,6 +36,13 @@ Then:
     blood lint
     blood test --engine vm
     blood build
+
+## Install on Linux
+
+Run the single installer from a checkout with `./install.sh`. It bootstraps
+the official Blood toolchain when needed, then builds and installs BloodKill to
+`~/.local/bin`. Set `BLOODKILL_INSTALL_DIR` to choose another absolute path.
+Blood requires Clang 16 or newer.
 
 Convenience targets are also available:
 
@@ -60,12 +67,15 @@ On a host with Clang 16+, run a scan with:
     bloodkill --full
     bloodkill --type node_modules,venv
     bloodkill --include target
+    bloodkill --exclude /path/to/skip
+    bloodkill --sort size
     bloodkill --json
     bloodkill --dry-run
 
 The default mode opens the TUI. Use --no-tui for reporting-only output. In the
 TUI, use arrows or j/k to navigate, space to select, d to request deletion,
-and y/n to confirm or cancel. --dry-run runs the same confirmation flow but
+`s` to cycle size/path/type sorting, `/` to filter by path/name, and y/n to
+confirm or cancel. --dry-run runs the same confirmation flow but
 does not modify the filesystem.
 
 Deletion only permits the built-in dependency names, refuses protected parent
