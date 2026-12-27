@@ -13,10 +13,10 @@ each row:
 
 | Mode | Size workers | Median wall time |
 |---|---:|---:|
-| Discovery only | n/a | 2.64 ms |
-| Discovery + size | Blood pool width | 4.56 ms |
-| Discovery + size | 1 | 5.72 ms |
-| Discovery + size | 4 | 4.49 ms |
+| Discovery only | n/a | 2.27 ms |
+| Discovery + size | Blood pool width | 3.49 ms |
+| Discovery + size | 1 | 3.39 ms |
+| Discovery + size | 4 | 3.20 ms |
 
 The larger fixture contains 40 projects, 40 `node_modules` directories, and
 4,000 4 KiB files (41 traversed directories). Five runs were measured for
@@ -24,34 +24,33 @@ each row:
 
 | Mode | Size workers | Median wall time |
 |---|---:|---:|
-| Discovery only | n/a | 1.32 ms |
-| Discovery + size | Blood pool width | 4.56 ms |
-| Discovery + size | 1 | 12.60 ms |
-| Discovery + size | 4 | 6.28 ms |
+| Discovery only | n/a | 1.11 ms |
+| Discovery + size | Blood pool width | 3.11 ms |
+| Discovery + size | 1 | 6.47 ms |
+| Discovery + size | 4 | 3.69 ms |
 
-On the larger warm-cache fixture, pool-width size scans took 4.56 ms median
-versus 12.60 ms with one worker; four workers measured 6.28 ms. On the smaller
-fixture, worker scheduling overhead is visible and the pool and four workers
-were close. One representative larger-fixture run used 3,044 KiB maximum RSS,
-0.01 s system CPU time, and 0.00 s user CPU time as reported by
+On the larger warm-cache fixture, pool-width size scans took 3.11 ms median
+versus 6.47 ms with one worker; four workers measured 3.69 ms. On the smaller
+fixture, all three size modes were close. One representative larger-fixture
+run used 3,092 KiB maximum RSS, 0.02 s system CPU time, and 0.00 s user CPU time as reported by
 `/usr/bin/time -v`; short-run CPU and wall-time resolution is coarse. The
-release binary was 1,300,008 bytes.
+release binary was 1,303,560 bytes.
 
 ### Raw samples
 
 Small fixture, seconds:
 
-- discovery: 0.003132, 0.002635, 0.002532, 0.002407, 0.003161, 0.003750, 0.002328
-- combined, pool: 0.006419, 0.003788, 0.004111, 0.005059, 0.004699, 0.003441, 0.004562
-- combined, 1 worker: 0.006825, 0.006978, 0.008159, 0.005724, 0.005323, 0.005560, 0.004177
-- combined, 4 workers: 0.005478, 0.003549, 0.004486, 0.005127, 0.005306, 0.003846, 0.004142
+- discovery: 0.002803, 0.001588, 0.002271, 0.002189, 0.002129, 0.002737, 0.002478
+- combined, pool: 0.003773, 0.003727, 0.003488, 0.003596, 0.002473, 0.003374, 0.003290
+- combined, 1 worker: 0.005893, 0.005529, 0.004994, 0.002732, 0.003322, 0.003389, 0.003219
+- combined, 4 workers: 0.004556, 0.003088, 0.003773, 0.003831, 0.003198, 0.002101, 0.003101
 
 Larger fixture, seconds:
 
-- discovery: 0.001192, 0.001317, 0.000988, 0.001335, 0.001501
-- combined, pool: 0.005478, 0.003623, 0.004323, 0.004558, 0.005323
-- combined, 1 worker: 0.013594, 0.013678, 0.012603, 0.010125, 0.007684
-- combined, 4 workers: 0.007102, 0.006244, 0.006559, 0.006276, 0.005208
+- discovery: 0.001110, 0.001107, 0.001223, 0.001076, 0.001044
+- combined, pool: 0.003705, 0.004538, 0.002931, 0.003114, 0.002380
+- combined, 1 worker: 0.007065, 0.008806, 0.006473, 0.004467, 0.004452
+- combined, 4 workers: 0.005488, 0.003689, 0.003822, 0.003493, 0.003456
 
 ### Reproduction
 

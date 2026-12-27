@@ -21,6 +21,9 @@ struct Match {
     size: u64
     files: u64
     age_days: u64
+    dev: u64
+    inode: u64
+    inode_hi: u64
 }
 
 struct ScanState {
@@ -191,8 +194,7 @@ fn stat_or_none(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } {
     try { .Some(std.sys.Fs.lstat(path)?) } catch { std.sys.IoError { .. } => .None }
 }
 
-fn age_days(path: str) -> u64 needs { std.sys.Fs, std.sys.Clock } {
-    let .Some(meta) = stat_or_none(path) else { return 0 }
+fn age_days(meta: std.sys.Stat) -> u64 needs { std.sys.Clock } {
     let now_ns = std.sys.Clock.wall().ns
     if now_ns <= meta.modified.ns { return 0 }
     ((now_ns - meta.modified.ns) / 86_400_000_000_000).to_u64()
@@ -221,7 +223,7 @@ fn size_dir(path: str, move state: ScanState) -> (u64, u64, ScanState) needs { s
     (total, files, state)
 }
 
-fn scan(path: str, move state: ScanState, config: Config) -> ScanState needs { std.sys.Fs } {
+fn scan(path: str, move state: ScanState, config: Config) -> ScanState needs { std.sys.Fs, std.sys.Clock } {
     if should_skip(path, config.full) { return state }
     let (entries, unreadable) = list_or_empty(path)
     if unreadable { state.errors += 1 }
@@ -232,11 +234,13 @@ fn scan(path: str, move state: ScanState, config: Config) -> ScanState needs { s
         if entry.kind != .Dir { continue }
         if should_skip(child, config.full) { continue }
         if config.names.contains(entry.name) {
-            if config.discovery_only { state.matches.push(Match { name: entry.name.clone(), path: child, size: 0, files: 0, age_days: 0 }) }
+            let .Some(meta) = stat_or_none(child) else { state.errors += 1; continue }
+            if meta.kind != .Dir { state.errors += 1; continue }
+            if config.discovery_only { state.matches.push(Match { name: entry.name.clone(), path: child, size: 0, files: 0, age_days: age_days(meta), dev: meta.dev, inode: meta.inode, inode_hi: meta.inode_hi }) }
             else {
                 let measured = size_dir(child, move state)
                 state = measured.2
-                state.matches.push(Match { name: entry.name.clone(), path: child, size: measured.0, files: measured.1, age_days: 0 })
+                state.matches.push(Match { name: entry.name.clone(), path: child, size: measured.0, files: measured.1, age_days: age_days(meta), dev: meta.dev, inode: meta.inode, inode_hi: meta.inode_hi })
             }
             continue
         }
@@ -247,7 +251,7 @@ fn scan(path: str, move state: ScanState, config: Config) -> ScanState needs { s
 
 fn measure_match(item: Match) -> (Match, u64) needs { std.sys.Fs } {
     let measured = size_dir(item.path, ScanState { matches: Vec.new<Match>(), seen: Set.new<str>(), directories: 0, errors: 0 })
-    (Match { name: item.name.clone(), path: item.path.clone(), size: measured.0, files: measured.1, age_days: item.age_days }, measured.2.errors)
+    (Match { name: item.name.clone(), path: item.path.clone(), size: measured.0, files: measured.1, age_days: item.age_days, dev: item.dev, inode: item.inode, inode_hi: item.inode_hi }, measured.2.errors)
 }
 
 fn merge_measured(move state: ScanState, move results: Vec<(Match, u64)>) -> ScanState {
@@ -259,7 +263,7 @@ fn merge_measured(move state: ScanState, move results: Vec<(Match, u64)>) -> Sca
     state
 }
 
-fn scan_parallel(path: str, mut config: Config) -> ScanState needs { std.sys.Fs, std.tasks.Tasks } {
+fn scan_parallel(path: str, mut config: Config) -> ScanState needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let discovery_only = config.discovery_only
     config.discovery_only = true
     let found = scan(path, ScanState { matches: Vec.new<Match>(), seen: Set.new<str>(), directories: 0, errors: 0 }, config)
@@ -292,8 +296,10 @@ fn scan_live(path: str, move state: ScanState, config: Config, move sink: std.sy
         if excluded(child, config) { continue }
         if entry.kind != .Dir || should_skip(child, config.full) { continue }
         if config.names.contains(entry.name) {
-            let item = Match { name: entry.name.clone(), path: child, size: 0, files: 0, age_days: age_days(child) }
-            state.matches.push(Match { name: item.name.clone(), path: item.path.clone(), size: item.size, files: item.files, age_days: item.age_days })
+            let .Some(meta) = stat_or_none(child) else { state.errors += 1; continue }
+            if meta.kind != .Dir { state.errors += 1; continue }
+            let item = Match { name: entry.name.clone(), path: child, size: 0, files: 0, age_days: age_days(meta), dev: meta.dev, inode: meta.inode, inode_hi: meta.inode_hi }
+            state.matches.push(Match { name: item.name.clone(), path: item.path.clone(), size: item.size, files: item.files, age_days: item.age_days, dev: item.dev, inode: item.inode, inode_hi: item.inode_hi })
             let found_sink = sink.share()
             let _ = std.sync.Sink.send(found_sink, TuiMsg.Found(item, state.directories, state.errors))
             std.sync.Sink.release(move found_sink)
@@ -306,7 +312,7 @@ fn measure_and_publish(item: Match, move sink: std.sync.Sink<TuiMsg>) -> (Match,
     defer { std.sync.Sink.release(move sink) }
     let measured = measure_match(item)
     let publish = sink.share()
-    let update = Match { name: measured.0.name.clone(), path: measured.0.path.clone(), size: measured.0.size, files: measured.0.files, age_days: measured.0.age_days }
+    let update = Match { name: measured.0.name.clone(), path: measured.0.path.clone(), size: measured.0.size, files: measured.0.files, age_days: measured.0.age_days, dev: measured.0.dev, inode: measured.0.inode, inode_hi: measured.0.inode_hi }
     let _ = std.sync.Sink.send(publish, TuiMsg.Sized(update, measured.1))
     std.sync.Sink.release(move publish)
     measured
@@ -723,6 +729,10 @@ fn same_identity(a: std.sys.Stat, b: std.sys.Stat) -> bool {
     a.kind == b.kind && a.dev == b.dev && a.inode == b.inode && a.inode_hi == b.inode_hi
 }
 
+fn matches_identity(item: Match, stat: std.sys.Stat) -> bool {
+    stat.kind == .Dir && item.dev == stat.dev && item.inode == stat.inode && item.inode_hi == stat.inode_hi
+}
+
 fn delete_confirmed(app: TuiState, dry_run: bool) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     for item in app.matches {
         if !app.selected.contains(item.path.clone()) { continue }
@@ -736,6 +746,10 @@ fn delete_confirmed(app: TuiState, dry_run: bool) needs { std.sys.Fs, std.sys.St
         } }
         if before.kind != .Dir {
             std.sys.Stdio.eprintln("bloodkill: refusing non-directory: ${item.path}\n")
+            continue
+        }
+        if !matches_identity(item, before) {
+            std.sys.Stdio.eprintln("bloodkill: refusing replaced path: ${item.path}\n")
             continue
         }
         let check = try { std.sys.Fs.lstat(item.path)? } catch { _ => {
@@ -807,8 +821,8 @@ test "include preserves default names and exclusion matches descendants only" {
 
 test "TUI filter keeps stable references to streamed match records" {
     let matches: Vec<Match> = [
-        Match { name: "node_modules", path: "/repo/alpha/node_modules", size: 10, files: 1, age_days: 0 },
-        Match { name: ".venv", path: "/repo/beta/.venv", size: 20, files: 2, age_days: 0 },
+        Match { name: "node_modules", path: "/repo/alpha/node_modules", size: 10, files: 1, age_days: 0, dev: 0, inode: 0, inode_hi: 0 },
+        Match { name: ".venv", path: "/repo/beta/.venv", size: 20, files: 2, age_days: 0, dev: 0, inode: 0, inode_hi: 0 },
     ]
     let app = TuiState { matches, selected: Set.new<str>(), cursor: 0, confirm: false, confirmed: false, dry_run: false, frame: 0, directories_scanned: 2, errors: 0, scan_finished: false, sort: "size", filter: "beta", searching: true }
     let visible = visible_indices(app)
@@ -817,9 +831,9 @@ test "TUI filter keeps stable references to streamed match records" {
 }
 
 test "TUI applies parallel size updates to streamed rows" {
-    let matches: Vec<Match> = [Match { name: "node_modules", path: "/repo/node_modules", size: 0, files: 0, age_days: 2 }]
+    let matches: Vec<Match> = [Match { name: "node_modules", path: "/repo/node_modules", size: 0, files: 0, age_days: 2, dev: 0, inode: 0, inode_hi: 0 }]
     let app = TuiState { matches, selected: Set.new<str>(), cursor: 0, confirm: false, confirmed: false, dry_run: false, frame: 0, directories_scanned: 1, errors: 0, scan_finished: false, sort: "size", filter: "", searching: false }
-    let updated = Match { name: "node_modules", path: "/repo/node_modules", size: 8192, files: 4, age_days: 2 }
+    let updated = Match { name: "node_modules", path: "/repo/node_modules", size: 8192, files: 4, age_days: 2, dev: 0, inode: 0, inode_hi: 0 }
     let _ = tui_on(mut app, TuiMsg.Sized(updated, 0))
     assert app.matches[0].size == 8192
     assert app.matches[0].files == 4
@@ -832,7 +846,7 @@ test "human size formatting" {
 }
 
 test "scanner streams discoverable directory sizes without following children out of scope" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
         std.sys.Fs.make_dir_all("/fixture/node_modules/pkg")?
         std.sys.Fs.write("/fixture/node_modules/pkg/a", b"hello")?
         std.sys.Fs.write("/fixture/node_modules/pkg/b", b"123")?
@@ -868,7 +882,7 @@ test "full scan virtual filesystem exclusions" {
 }
 
 test "unreadable scan paths are counted and do not abort scanning" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
         let result = scan("/missing", ScanState { matches: Vec.new<Match>(), seen: Set.new<str>(), directories: 0, errors: 0 }, defaults())
         assert result.matches.is_empty()
         assert result.directories == 1
@@ -877,7 +891,7 @@ test "unreadable scan paths are counted and do not abort scanning" {
 }
 
 test "parallel size calculation preserves matches and exact per-directory sizes" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
         std.sys.Fs.make_dir_all("/fixture/one/node_modules/pkg")?
         std.sys.Fs.write("/fixture/one/node_modules/pkg/a", b"12345")?
         std.sys.Fs.make_dir_all("/fixture/two/venv")?
@@ -916,14 +930,22 @@ test "deletion guard protects parents and custom names" {
     assert !protected_delete("/tmp/project/node_modules", "node_modules")
 }
 
+test "deletion identity must match the scanned directory" {
+    let expected = std.sys.Stat { kind: .Dir, len: 0, modified: std.time.Timestamp { ns: 0 }, dev: 7, inode: 42, inode_hi: 0 }
+    let replacement = std.sys.Stat { kind: .Dir, len: 0, modified: std.time.Timestamp { ns: 0 }, dev: 7, inode: 43, inode_hi: 0 }
+    let item = Match { name: "node_modules", path: "/tmp/project/node_modules", size: 0, files: 0, age_days: 0, dev: 7, inode: 42, inode_hi: 0 }
+    assert matches_identity(item, expected)
+    assert !matches_identity(item, replacement)
+}
+
 test "dry-run preserves selected directories and confirmed deletion removes selected custom targets" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         std.sys.Fs.make_dir_all("/fixture/project/node_modules")?
         std.sys.Fs.make_dir_all("/fixture/project/target")?
         std.sys.Fs.make_dir_all("/fixture/project/keep")?
         let matches: Vec<Match> = [
-            Match { name: "node_modules", path: "/fixture/project/node_modules", size: 0, files: 0, age_days: 0 },
-            Match { name: "target", path: "/fixture/project/target", size: 0, files: 0, age_days: 0 },
+            Match { name: "node_modules", path: "/fixture/project/node_modules", size: 0, files: 0, age_days: 0, dev: std.sys.Fs.lstat("/fixture/project/node_modules")?.dev, inode: std.sys.Fs.lstat("/fixture/project/node_modules")?.inode, inode_hi: std.sys.Fs.lstat("/fixture/project/node_modules")?.inode_hi },
+            Match { name: "target", path: "/fixture/project/target", size: 0, files: 0, age_days: 0, dev: std.sys.Fs.lstat("/fixture/project/target")?.dev, inode: std.sys.Fs.lstat("/fixture/project/target")?.inode, inode_hi: std.sys.Fs.lstat("/fixture/project/target")?.inode_hi },
         ]
         let selected = Set.new<str>()
         selected.insert("/fixture/project/node_modules")
@@ -933,8 +955,8 @@ test "dry-run preserves selected directories and confirmed deletion removes sele
         assert std.sys.Fs.exists("/fixture/project/node_modules")?
         assert std.sys.Fs.exists("/fixture/project/target")?
         let matches: Vec<Match> = [
-            Match { name: "node_modules", path: "/fixture/project/node_modules", size: 0, files: 0, age_days: 0 },
-            Match { name: "target", path: "/fixture/project/target", size: 0, files: 0, age_days: 0 },
+            Match { name: "node_modules", path: "/fixture/project/node_modules", size: 0, files: 0, age_days: 0, dev: std.sys.Fs.lstat("/fixture/project/node_modules")?.dev, inode: std.sys.Fs.lstat("/fixture/project/node_modules")?.inode, inode_hi: std.sys.Fs.lstat("/fixture/project/node_modules")?.inode_hi },
+            Match { name: "target", path: "/fixture/project/target", size: 0, files: 0, age_days: 0, dev: std.sys.Fs.lstat("/fixture/project/target")?.dev, inode: std.sys.Fs.lstat("/fixture/project/target")?.inode, inode_hi: std.sys.Fs.lstat("/fixture/project/target")?.inode_hi },
         ]
         let selected = Set.new<str>()
         selected.insert("/fixture/project/node_modules")
@@ -944,5 +966,22 @@ test "dry-run preserves selected directories and confirmed deletion removes sele
         assert !std.sys.Fs.exists("/fixture/project/node_modules")?
         assert !std.sys.Fs.exists("/fixture/project/target")?
         assert std.sys.Fs.exists("/fixture/project/keep")?
+    }
+}
+
+test "confirmed deletion refuses a directory replaced after discovery" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.make_dir_all("/fixture/project/node_modules")?
+        let scanned = std.sys.Fs.lstat("/fixture/project/node_modules")?
+        std.sys.Fs.remove_tree("/fixture/project/node_modules")?
+        std.sys.Fs.make_dir_all("/fixture/project/node_modules")?
+        let replacement = std.sys.Fs.lstat("/fixture/project/node_modules")?
+        assert !same_identity(scanned, replacement)
+        let matches: Vec<Match> = [Match { name: "node_modules", path: "/fixture/project/node_modules", size: 0, files: 0, age_days: 0, dev: scanned.dev, inode: scanned.inode, inode_hi: scanned.inode_hi }]
+        let selected = Set.new<str>()
+        selected.insert("/fixture/project/node_modules")
+        let app = TuiState { matches, selected, cursor: 0, confirm: true, confirmed: true, dry_run: false, frame: 0, directories_scanned: 1, errors: 0, scan_finished: true, sort: "size", filter: "", searching: false }
+        delete_confirmed(app, false)?
+        assert std.sys.Fs.exists("/fixture/project/node_modules")?
     }
 }

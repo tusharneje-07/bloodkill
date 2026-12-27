@@ -87,8 +87,9 @@ discovery finds it, then updates its size as parallel size walks finish.
 Relative exclude paths are resolved from the current working directory.
 
 Deletion permits configured match names, refuses system-critical parent paths,
-never follows symlinks during scanning, and revalidates the target with lstat
-immediately before remove_tree. Failures are reported per target.
+never follows symlinks during scanning, and checks the target's device/inode
+against the identity captured during discovery immediately before remove_tree.
+Failures are reported per target.
 
 ## Size semantics
 
