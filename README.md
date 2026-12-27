@@ -47,6 +47,7 @@ Convenience targets are also available:
     make cli PATH_ARG=.tmp/bloodkill-fixture
     make json PATH_ARG=.tmp/bloodkill-fixture
     make tui PATH_ARG=.tmp/bloodkill-fixture
+    make dry-run PATH_ARG=.tmp/bloodkill-fixture
     make clean-fixture
 
 On a host with Clang 16+, run a scan with:

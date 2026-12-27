@@ -2,7 +2,7 @@ BLOOD ?= blood
 PATH_ARG ?= .
 FIXTURE ?= .tmp/bloodkill-fixture
 
-.PHONY: check lint test build cli json tui fixture clean-fixture
+.PHONY: check lint test build cli json tui dry-run fixture clean-fixture
 
 check:
 	$(BLOOD) check
@@ -24,6 +24,9 @@ json:
 
 tui:
 	$(BLOOD) run --release -- --path "$(PATH_ARG)"
+
+dry-run:
+	$(BLOOD) run --release -- --path "$(PATH_ARG)" --dry-run
 
 fixture:
 	mkdir -p "$(FIXTURE)/project/node_modules/pkg" "$(FIXTURE)/project/venv/bin" "$(FIXTURE)/project/.venv/bin"
