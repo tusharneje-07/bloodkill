@@ -91,7 +91,10 @@ The deletion confirmation lists selected paths and uses up/down to scroll them.
 Deletion permits configured match names, refuses system-critical parent paths,
 never follows symlinks during scanning, and checks the target's device/inode
 against the identity captured during discovery immediately before remove_tree.
-Failures are reported per target.
+Failures are reported per target. After confirmation, BloodKill reports deleted
+and skipped counts plus apparent bytes removed, measured immediately before
+cleanup. The estimate is not allocated-block or guaranteed physical-reclaim
+accounting.
 
 ## Size semantics
 

@@ -33,6 +33,14 @@ struct ScanState {
     errors: u64
 }
 
+@derive(Copy, Show)
+struct DeleteReport {
+    deleted: u64
+    would_delete: u64
+    apparent_bytes: u64
+    errors: u64
+}
+
 @derive(Show)
 enum TuiMsg { Redraw, Quit, Progress(u64, u64), Found(Match, u64, u64), Sized(Match, u64), Finished(u64, u64) }
 
@@ -794,41 +802,60 @@ fn matches_identity(item: Match, stat: std.sys.Stat) -> bool {
     stat.kind == .Dir && item.dev == stat.dev && item.inode == stat.inode && item.inode_hi == stat.inode_hi
 }
 
-fn delete_confirmed(app: TuiState, dry_run: bool) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+fn delete_confirmed(app: TuiState, dry_run: bool) -> DeleteReport needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let report = DeleteReport { deleted: 0, would_delete: 0, apparent_bytes: 0, errors: 0 }
     for item in app.matches {
         if !app.selected.contains(item.path.clone()) { continue }
         if protected_delete(item.path, item.name) {
             std.sys.Stdio.eprintln("bloodkill: refusing unsafe delete: ${item.path}\n")
+            report.errors += 1
             continue
         }
         let before = try { std.sys.Fs.lstat(item.path)? } catch { _ => {
             std.sys.Stdio.eprintln("bloodkill: path disappeared: ${item.path}\n")
+            report.errors += 1
             continue
         } }
         if before.kind != .Dir {
             std.sys.Stdio.eprintln("bloodkill: refusing non-directory: ${item.path}\n")
+            report.errors += 1
             continue
         }
         if !matches_identity(item, before) {
             std.sys.Stdio.eprintln("bloodkill: refusing replaced path: ${item.path}\n")
+            report.errors += 1
             continue
         }
         let check = try { std.sys.Fs.lstat(item.path)? } catch { _ => {
             std.sys.Stdio.eprintln("bloodkill: could not revalidate: ${item.path}\n")
+            report.errors += 1
             continue
         } }
         if !same_identity(before, check) {
             std.sys.Stdio.eprintln("bloodkill: refusing changed path: ${item.path}\n")
+            report.errors += 1
             continue
         }
+        let measured = size_dir(item.path, ScanState { matches: Vec.new<Match>(), seen: Set.new<str>(), directories: 0, errors: 0 })
         if dry_run {
             std.sys.Stdio.write_out("dry-run: would delete ${item.path}\n")?
+            report.would_delete += 1
+            report.apparent_bytes += measured.0
         }
         else {
-            std.sys.Fs.remove_tree(item.path)?
-            std.sys.Stdio.write_out("deleted ${item.path}\n")?
+            let removed = try { std.sys.Fs.remove_tree(item.path)?; true } catch { std.sys.IoError { .. } => false }
+            if removed {
+                std.sys.Stdio.write_out("deleted ${item.path}\n")?
+                report.deleted += 1
+                report.apparent_bytes += measured.0
+            } else {
+                std.sys.Stdio.eprintln("bloodkill: failed to delete: ${item.path}\n")
+                report.errors += 1
+            }
         }
+        report.errors += measured.2.errors
     }
+    report
 }
 
 pub fn main() needs { std.sys.Host } fails { std.sys.IoError } {
@@ -849,7 +876,14 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError } {
             output(state, config)?
         } else {
             let app = run_tui(config, config.dry_run)
-            if app.confirmed { delete_confirmed(app, config.dry_run)? }
+            if app.confirmed {
+                let report = delete_confirmed(app, config.dry_run)?
+                if config.dry_run {
+                    std.sys.Stdio.write_out("dry-run: ${report.would_delete} directories, ${human_size(report.apparent_bytes)} apparent bytes would be removed; ${report.errors} skipped\n")?
+                } else {
+                    std.sys.Stdio.write_out("cleanup: deleted ${report.deleted} directories, ${human_size(report.apparent_bytes)} apparent bytes removed; ${report.errors} skipped\n")?
+                }
+            }
         }
     }
 }
@@ -1062,26 +1096,38 @@ test "dry-run preserves selected directories and confirmed deletion removes sele
         std.sys.Fs.make_dir_all("/fixture/project/node_modules")?
         std.sys.Fs.make_dir_all("/fixture/project/target")?
         std.sys.Fs.make_dir_all("/fixture/project/keep")?
+        std.sys.Fs.write("/fixture/project/node_modules/pkg", b"1234567")?
+        std.sys.Fs.write("/fixture/project/target/file", b"abc")?
         let matches: Vec<Match> = [
             Match { name: "node_modules", path: "/fixture/project/node_modules", size: 0, files: 0, age_days: 0, dev: std.sys.Fs.lstat("/fixture/project/node_modules")?.dev, inode: std.sys.Fs.lstat("/fixture/project/node_modules")?.inode, inode_hi: std.sys.Fs.lstat("/fixture/project/node_modules")?.inode_hi },
             Match { name: "target", path: "/fixture/project/target", size: 0, files: 0, age_days: 0, dev: std.sys.Fs.lstat("/fixture/project/target")?.dev, inode: std.sys.Fs.lstat("/fixture/project/target")?.inode, inode_hi: std.sys.Fs.lstat("/fixture/project/target")?.inode_hi },
+            Match { name: "node_modules", path: "/usr/node_modules", size: 0, files: 0, age_days: 0, dev: 0, inode: 0, inode_hi: 0 },
         ]
         let selected = Set.new<str>()
         selected.insert("/fixture/project/node_modules")
         selected.insert("/fixture/project/target")
+        selected.insert("/usr/node_modules")
         let dry_app = TuiState { matches, selected, cursor: 0, confirm: true, confirm_offset: 0, confirmed: true, dry_run: true, frame: 0, directories_scanned: 3, errors: 0, scan_finished: true, sort: "size", filter: "", searching: false }
-        delete_confirmed(dry_app, true)?
+        let dry_report = delete_confirmed(dry_app, true)?
+        assert dry_report.would_delete == 2
+        assert dry_report.apparent_bytes == 10
+        assert dry_report.errors == 1
         assert std.sys.Fs.exists("/fixture/project/node_modules")?
         assert std.sys.Fs.exists("/fixture/project/target")?
         let matches: Vec<Match> = [
             Match { name: "node_modules", path: "/fixture/project/node_modules", size: 0, files: 0, age_days: 0, dev: std.sys.Fs.lstat("/fixture/project/node_modules")?.dev, inode: std.sys.Fs.lstat("/fixture/project/node_modules")?.inode, inode_hi: std.sys.Fs.lstat("/fixture/project/node_modules")?.inode_hi },
             Match { name: "target", path: "/fixture/project/target", size: 0, files: 0, age_days: 0, dev: std.sys.Fs.lstat("/fixture/project/target")?.dev, inode: std.sys.Fs.lstat("/fixture/project/target")?.inode, inode_hi: std.sys.Fs.lstat("/fixture/project/target")?.inode_hi },
+            Match { name: "node_modules", path: "/usr/node_modules", size: 0, files: 0, age_days: 0, dev: 0, inode: 0, inode_hi: 0 },
         ]
         let selected = Set.new<str>()
         selected.insert("/fixture/project/node_modules")
         selected.insert("/fixture/project/target")
+        selected.insert("/usr/node_modules")
         let app = TuiState { matches, selected, cursor: 0, confirm: true, confirm_offset: 0, confirmed: true, dry_run: false, frame: 0, directories_scanned: 3, errors: 0, scan_finished: true, sort: "size", filter: "", searching: false }
-        delete_confirmed(app, false)?
+        let report = delete_confirmed(app, false)?
+        assert report.deleted == 2
+        assert report.apparent_bytes == 10
+        assert report.errors == 1
         assert !std.sys.Fs.exists("/fixture/project/node_modules")?
         assert !std.sys.Fs.exists("/fixture/project/target")?
         assert std.sys.Fs.exists("/fixture/project/keep")?
@@ -1100,7 +1146,9 @@ test "confirmed deletion refuses a directory replaced after discovery" {
         let selected = Set.new<str>()
         selected.insert("/fixture/project/node_modules")
         let app = TuiState { matches, selected, cursor: 0, confirm: true, confirm_offset: 0, confirmed: true, dry_run: false, frame: 0, directories_scanned: 1, errors: 0, scan_finished: true, sort: "size", filter: "", searching: false }
-        delete_confirmed(app, false)?
+        let report = delete_confirmed(app, false)?
+        assert report.deleted == 0
+        assert report.errors == 1
         assert std.sys.Fs.exists("/fixture/project/node_modules")?
     }
 }
