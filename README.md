@@ -65,6 +65,7 @@ On a host with Clang 16+, run a scan with:
 
     bloodkill --path PATH
     bloodkill --full
+    bloodkill --full --one-file-system
     bloodkill --type node_modules,venv
     bloodkill --include target
     bloodkill --exclude /path/to/skip
@@ -87,6 +88,8 @@ pool. The TUI receives each match as soon as discovery finds it, then updates
 its size as parallel size walks finish.
 Relative exclude paths are resolved from the current working directory.
 The deletion confirmation lists selected paths and uses up/down to scroll them.
+`--one-file-system` skips directory subtrees on a different device than the
+scan root and applies that boundary during size calculation too.
 
 Deletion permits configured match names, refuses system-critical parent paths,
 never follows symlinks during scanning, and checks the target's device/inode
