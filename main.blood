@@ -6,6 +6,8 @@ struct Config {
     names: Vec<str>
     json: bool
     full: bool
+    no_tui: bool
+    dry_run: bool
 }
 
 struct Match {
@@ -22,16 +24,28 @@ struct ScanState {
     errors: u64
 }
 
+@derive(Copy, Show)
+enum TuiMsg { Redraw, Quit }
+
+struct TuiState {
+    matches: Vec<Match>
+    selected: Set<str>
+    cursor: u64
+    confirm: bool
+    confirmed: bool
+    dry_run: bool
+}
+
 fn defaults() -> Config {
     let names = Vec.new<str>()
     names.push("node_modules")
     names.push("venv")
     names.push(".venv")
-    Config { root: ".", names, json: false, full: false }
+    Config { root: ".", names, json: false, full: false, no_tui: false, dry_run: false }
 }
 
 fn usage() -> str {
-    "BloodKill - dependency directory scanner\n\nUsage: bloodkill [options]\n\n  --path PATH       scan PATH (default: .)\n  --full            scan from / (skips /proc, /sys and /dev)\n  --type A,B        replace default names\n  --include A,B     add directory names\n  --json            emit machine-readable JSON\n  --no-tui          use non-interactive output\n  --version         print version\n  --help            show this help\n"
+    "BloodKill - dependency directory scanner\n\nUsage: bloodkill [options]\n\n  --path PATH       scan PATH (default: .)\n  --full            scan from / (skips /proc, /sys and /dev)\n  --type A,B        replace default names\n  --include A,B     add directory names\n  --json            emit machine-readable JSON\n  --no-tui          use non-interactive output\n  --dry-run         confirm deletion without modifying the filesystem\n  --version         print version\n  --help            show this help\n"
 }
 
 fn split_names(value: str) -> Vec<str> {
@@ -57,6 +71,8 @@ fn parse_args(move args: Vec<str>) -> Config needs { std.sys.Stdio } fails { std
             return config
         }
         if arg == "--json" { config.json = true }
+        else if arg == "--no-tui" { config.no_tui = true }
+        else if arg == "--dry-run" { config.dry_run = true }
         else if arg == "--full" { config.full = true; config.root = "/" }
         else if arg == "--path" {
             i += 1
@@ -73,7 +89,7 @@ fn parse_args(move args: Vec<str>) -> Config needs { std.sys.Stdio } fails { std
             if i < args.len() { config.names = split_names(args[i].clone()) }
             else { std.sys.Stdio.eprintln("bloodkill: --include requires a comma-separated list\n") }
         }
-        else if arg == "--dry-run" || arg == "--no-tui" || arg == "--sort" || arg == "--threads" || arg == "--exclude" {
+        else if arg == "--sort" || arg == "--threads" || arg == "--exclude" {
             if arg == "--sort" || arg == "--threads" || arg == "--exclude" { i += 1 }
         }
         else { std.sys.Stdio.eprintln("bloodkill: unknown option '$arg'\n") }
@@ -92,11 +108,11 @@ fn file_key(stat: std.sys.Stat) -> str {
 }
 
 fn list_or_empty(path: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } {
-    try { std.sys.Fs.list(path)? } catch { _ => Vec.new<std.sys.DirEntry>() }
+    try { std.sys.Fs.list(path)? } catch { std.sys.IoError { .. } => Vec.new<std.sys.DirEntry>() }
 }
 
 fn stat_or_none(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } {
-    try { .Some(std.sys.Fs.lstat(path)?) } catch { _ => .None }
+    try { .Some(std.sys.Fs.lstat(path)?) } catch { std.sys.IoError { .. } => .None }
 }
 
 fn size_dir(path: str, move state: ScanState) -> (u64, u64, ScanState) needs { std.sys.Fs } {
@@ -170,12 +186,140 @@ fn output(state: ScanState, config: Config) needs { std.sys.Stdio } fails { std.
     }
 }
 
-pub fn main() needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
-    provide { std.sys.Host } {
+fn tui_draw(mut app: TuiState, mut view: tui.View<TuiMsg>) {
+    view.text("BLOODKILL")
+    view.text("j/k or arrows: move   space: select   d: delete   q: quit")
+    if app.confirm {
+        if app.dry_run { view.text("DRY RUN: confirm selected paths? [y/n]") }
+        else { view.text("DELETE selected paths? [y/n]") }
+    }
+    else {
+        for item in app.matches {
+            let marker = if app.selected.contains(item.path.clone()) { "[x] " } else { "[ ] " }
+            let focus = if item.path == app.matches[app.cursor].path { "> " } else { "  " }
+            view.text_untrusted("${focus}${marker}${item.name}  ${human_size(item.size)}  ${item.path}")
+        }
+    }
+}
+
+fn tui_on(mut app: TuiState, move msg: TuiMsg) -> tui.Action {
+    match move msg {
+        TuiMsg.Redraw => tui.Action.Redraw,
+        TuiMsg.Quit => tui.Action.Quit,
+    }
+}
+
+fn tui_event(mut app: TuiState, ev: terminal.Event, _input: [u8]) -> tui.Action {
+    if ev is terminal.Event.Key { code, kind, .. } {
+        if kind == terminal.KEY_RELEASE { return tui.Action.None }
+        if code == 'q' || code == terminal.KEY_ESCAPE { return tui.Action.Quit }
+        if app.confirm {
+            if code == 'y' || code == 'Y' { app.confirmed = true; return tui.Action.Quit }
+            if code == 'n' || code == 'N' { app.confirm = false; return tui.Action.Redraw }
+            return tui.Action.None
+        }
+        if code == terminal.KEY_UP || code == 'k' {
+            if app.cursor > 0 { app.cursor -= 1; return tui.Action.Redraw }
+        }
+        if code == terminal.KEY_DOWN || code == 'j' {
+            if app.cursor + 1 < app.matches.len() { app.cursor += 1; return tui.Action.Redraw }
+        }
+        if code == ' ' && app.matches.len() > 0 {
+            let path = app.matches[app.cursor].path.clone()
+            if app.selected.contains(path.clone()) { app.selected.remove(path) }
+            else { app.selected.insert(path) }
+            return tui.Action.Redraw
+        }
+        if code == 'd' || code == 'D' {
+            if app.matches.len() > 0 {
+                if app.selected.is_empty() { app.selected.insert(app.matches[app.cursor].path.clone()) }
+                app.confirm = true
+                return tui.Action.Redraw
+            }
+        }
+    }
+    tui.Action.None
+}
+
+fn run_tui(move state: ScanState, dry_run: bool) -> TuiState needs {
+    terminal.HostSys,
+    terminal.TermWakeCtlSys,
+    terminal.TermWakeSys,
+    std.os.Libc,
+    std.os.ExitCleanup,
+    std.sys.Env,
+} {
+    let app = TuiState {
+        matches: state.matches,
+        selected: Set.new<str>(),
+        cursor: 0,
+        confirm: false,
+        confirmed: false,
+        dry_run,
+    }
+    let caps = terminal.caps_from_env()
+    let runtime = tui.Runtime.new<TuiMsg>(80u16, 24u16, ui.tokens.Theme.Dark, caps, tui.RunConfig { title: "BloodKill" })
+    let wake = terminal.WakeChannel.open()
+    let channel = std.sync.Channel.new<TuiMsg>(4u64)
+    let _ = tui.run(mut runtime, mut app, tui.RunConfig { title: "BloodKill" }, wake, channel, tui_draw, tui_on, tui_event)
+    terminal.WakeChannel.close(move wake)
+    std.sync.Channel.release(move channel)
+    app
+}
+
+fn protected_delete(path: str, name: str) -> bool {
+    if path == "/" || path == "." || path == ".." { return true }
+    if path == "/home" || path == "/root" || path == "/usr" || path == "/etc" || path == "/var" { return true }
+    name != "node_modules" && name != "venv" && name != ".venv"
+}
+
+fn same_identity(a: std.sys.Stat, b: std.sys.Stat) -> bool {
+    a.kind == b.kind && a.dev == b.dev && a.inode == b.inode && a.inode_hi == b.inode_hi
+}
+
+fn delete_confirmed(app: TuiState, dry_run: bool) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    for item in app.matches {
+        if !app.selected.contains(item.path.clone()) { continue }
+        if protected_delete(item.path, item.name) {
+            std.sys.Stdio.eprintln("bloodkill: refusing unsafe delete: ${item.path}\n")
+            continue
+        }
+        let before = try { std.sys.Fs.lstat(item.path)? } catch { _ => {
+            std.sys.Stdio.eprintln("bloodkill: path disappeared: ${item.path}\n")
+            continue
+        } }
+        if before.kind != .Dir {
+            std.sys.Stdio.eprintln("bloodkill: refusing non-directory: ${item.path}\n")
+            continue
+        }
+        let check = try { std.sys.Fs.lstat(item.path)? } catch { _ => {
+            std.sys.Stdio.eprintln("bloodkill: could not revalidate: ${item.path}\n")
+            continue
+        } }
+        if !same_identity(before, check) {
+            std.sys.Stdio.eprintln("bloodkill: refusing changed path: ${item.path}\n")
+            continue
+        }
+        if dry_run {
+            std.sys.Stdio.write_out("dry-run: would delete ${item.path}\n")?
+        }
+        else {
+            std.sys.Fs.remove_tree(item.path)?
+            std.sys.Stdio.write_out("deleted ${item.path}\n")?
+        }
+    }
+}
+
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError } {
+    provide { std.sys.Host, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.os.Libc, std.os.ExitCleanup } {
         let config = parse_args(std.os.args())?
         let initial = ScanState { matches: Vec.new<Match>(), seen: Set.new<str>(), directories: 0, errors: 0 }
         let state = scan(config.root, move initial, config)
-        output(state, config)?
+        if config.no_tui { output(state, config)? }
+        else {
+            let app = run_tui(move state, config.dry_run)
+            if app.confirmed { delete_confirmed(app, config.dry_run)? }
+        }
     }
 }
 
@@ -205,4 +349,11 @@ test "full scan virtual filesystem exclusions" {
     assert should_skip("/dev/null", true)
     assert !should_skip("/home", true)
     assert !should_skip("/proc", false)
+}
+
+test "deletion guard protects parents and custom names" {
+    assert protected_delete("/", "node_modules")
+    assert protected_delete("/home", "node_modules")
+    assert protected_delete("/tmp/project/target", "target")
+    assert !protected_delete("/tmp/project/node_modules", "node_modules")
 }

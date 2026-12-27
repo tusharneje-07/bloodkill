@@ -15,11 +15,12 @@ The repository currently contains the verified scanner milestone:
 - no symlink traversal;
 - --full scanning from / with /proc, /sys, and /dev excluded;
 - tabular and JSON output;
-- Blood VM tests for pure scanner helpers.
+- interactive TUI navigation and multi-selection;
+- explicit deletion confirmation with dry-run mode;
+- revalidation of directory type and device/inode identity before removal;
+- Blood VM tests for scanner and deletion guards.
 
-The interactive TUI, safe deletion workflow, parallel traversal, and native
-benchmark suite are subsequent milestones. They are deliberately not claimed
-as complete yet.
+Parallel traversal and the native benchmark suite are subsequent milestones.
 
 ## Build
 
@@ -46,8 +47,16 @@ On a host with Clang 16+, run a scan with:
     bloodkill --type node_modules,venv
     bloodkill --include target
     bloodkill --json
+    bloodkill --dry-run
 
-The current milestone is reporting-only. It never deletes files.
+The default mode opens the TUI. Use --no-tui for reporting-only output. In the
+TUI, use arrows or j/k to navigate, space to select, d to request deletion,
+and y/n to confirm or cancel. --dry-run runs the same confirmation flow but
+does not modify the filesystem.
+
+Deletion only permits the built-in dependency names, refuses protected parent
+paths, never follows symlinks during scanning, and revalidates the target with
+lstat immediately before remove_tree. Failures are reported per target.
 
 ## Size semantics
 
