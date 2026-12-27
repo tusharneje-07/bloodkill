@@ -11,46 +11,89 @@ The small fixture contains 100 projects, 100 dependency directories, and
 1,000 4 KiB files (301 traversed directories). Seven runs were measured for
 each row:
 
-| Mode | Size workers | Median wall time |
+| Mode | Worker setting | Median wall time |
 |---|---:|---:|
-| Discovery only | n/a | 2.27 ms |
-| Discovery + size | Blood pool width | 3.49 ms |
-| Discovery + size | 1 | 3.39 ms |
-| Discovery + size | 4 | 3.20 ms |
+| Discovery only | Blood pool width | 1.88 ms |
+| Discovery only | 1 | 2.35 ms |
+| Discovery only | 4 | 1.94 ms |
+| Discovery + size | Blood pool width | 2.21 ms |
+| Discovery + size | 1 | 3.54 ms |
+| Discovery + size | 4 | 2.61 ms |
 
 The larger fixture contains 40 projects, 40 `node_modules` directories, and
 4,000 4 KiB files (41 traversed directories). Five runs were measured for
 each row:
 
-| Mode | Size workers | Median wall time |
+| Mode | Worker setting | Median wall time |
 |---|---:|---:|
-| Discovery only | n/a | 1.11 ms |
-| Discovery + size | Blood pool width | 3.11 ms |
-| Discovery + size | 1 | 6.47 ms |
-| Discovery + size | 4 | 3.69 ms |
+| Discovery only | Blood pool width | 1.53 ms |
+| Discovery only | 1 | 1.10 ms |
+| Discovery only | 4 | 1.53 ms |
+| Discovery + size | Blood pool width | 3.54 ms |
+| Discovery + size | 1 | 7.03 ms |
+| Discovery + size | 4 | 3.23 ms |
 
-On the larger warm-cache fixture, pool-width size scans took 3.11 ms median
-versus 6.47 ms with one worker; four workers measured 3.69 ms. On the smaller
-fixture, all three size modes were close. One representative larger-fixture
-run used 3,092 KiB maximum RSS, 0.02 s system CPU time, and 0.00 s user CPU time as reported by
-`/usr/bin/time -v`; short-run CPU and wall-time resolution is coarse. The
-release binary was 1,303,560 bytes.
+The benchmark controls both root-subtree discovery and size work. These shallow
+fixtures have most matches directly under the root, so parallel discovery has
+little subtree work to distribute. A deep fixture below measured a substantial
+discovery improvement. One representative deep-fixture run used 3,036 KiB
+maximum RSS, 0.20 s system CPU time, 0.02 s user CPU time, and 1,614% CPU as
+reported by `/usr/bin/time -v`; short-run timing resolution is coarse. The
+parallel-discovery release binary was 1,321,496 bytes.
 
 ### Raw samples
 
 Small fixture, seconds:
 
-- discovery: 0.002803, 0.001588, 0.002271, 0.002189, 0.002129, 0.002737, 0.002478
-- combined, pool: 0.003773, 0.003727, 0.003488, 0.003596, 0.002473, 0.003374, 0.003290
-- combined, 1 worker: 0.005893, 0.005529, 0.004994, 0.002732, 0.003322, 0.003389, 0.003219
-- combined, 4 workers: 0.004556, 0.003088, 0.003773, 0.003831, 0.003198, 0.002101, 0.003101
+- discovery, pool: 0.003169, 0.001884, 0.002226, 0.001983, 0.001740, 0.001716, 0.001875
+- discovery, 1 worker: 0.001497, 0.002423, 0.002212, 0.002562, 0.001380, 0.002348, 0.002917
+- discovery, 4 workers: 0.001918, 0.002022, 0.002068, 0.001942, 0.001833, 0.002114, 0.001879
+- combined, pool: 0.002738, 0.002679, 0.002210, 0.002016, 0.002077, 0.002002, 0.002260
+- combined, 1 worker: 0.004422, 0.003494, 0.004711, 0.005030, 0.003301, 0.003540, 0.002602
+- combined, 4 workers: 0.003417, 0.003132, 0.002569, 0.002090, 0.002637, 0.002606, 0.002476
 
 Larger fixture, seconds:
 
-- discovery: 0.001110, 0.001107, 0.001223, 0.001076, 0.001044
-- combined, pool: 0.003705, 0.004538, 0.002931, 0.003114, 0.002380
-- combined, 1 worker: 0.007065, 0.008806, 0.006473, 0.004467, 0.004452
-- combined, 4 workers: 0.005488, 0.003689, 0.003822, 0.003493, 0.003456
+- discovery, pool: 0.001494, 0.001551, 0.001674, 0.001458, 0.001531
+- discovery, 1 worker: 0.001202, 0.001104, 0.000941, 0.001047, 0.001105
+- discovery, 4 workers: 0.001828, 0.001533, 0.001402, 0.001834, 0.001435
+- combined, pool: 0.004427, 0.003602, 0.002905, 0.003545, 0.002810
+- combined, 1 worker: 0.007905, 0.007432, 0.007032, 0.006681, 0.005778
+- combined, 4 workers: 0.004206, 0.004003, 0.003230, 0.003075, 0.003078
+
+### Deep discovery comparison
+
+This fixture contains 64 projects, 21,889 traversed directories, 64 dependency
+directories, and 512 4 KiB files. Seven warm-cache runs compared the preceding
+serial-discovery commit (`dc09387`) with this root-subtree parallel discovery
+build. The previous commit is used as the serial baseline; the workloads and
+result counts match.
+
+| Mode | Build/worker setting | Median wall time |
+|---|---|---:|
+| Discovery only | serial baseline | 59.86 ms |
+| Discovery only | work-stealing pool | 14.93 ms |
+| Discovery only | 1 | 56.19 ms |
+| Discovery only | 4 | 20.31 ms |
+| Discovery + size | serial baseline | 59.95 ms |
+| Discovery + size | work-stealing pool | 14.50 ms |
+| Discovery + size | 1 | 58.52 ms |
+| Discovery + size | 4 | 19.91 ms |
+
+For this deep tree, the default pool reduced median discovery time by about
+75% against the serial baseline. This result applies to this warm-cache fixture
+on this host and is not a comparison with other products.
+
+Raw deep-fixture samples, seconds:
+
+- serial discovery: 0.056087, 0.059861, 0.059229, 0.063119, 0.063876, 0.059800, 0.059896
+- pool discovery: 0.014925, 0.014852, 0.014647, 0.014545, 0.015403, 0.014929, 0.015867
+- one worker discovery: 0.055720, 0.062793, 0.070082, 0.053914, 0.057034, 0.056113, 0.056190
+- four workers discovery: 0.019856, 0.020311, 0.020107, 0.021838, 0.019088, 0.021637, 0.021127
+- serial combined: 0.064738, 0.056825, 0.064720, 0.059949, 0.058630, 0.059901, 0.061826
+- pool combined: 0.016954, 0.015474, 0.016377, 0.013603, 0.013551, 0.014496, 0.014089
+- one worker combined: 0.058667, 0.057140, 0.058530, 0.055344, 0.058518, 0.059775, 0.056956
+- four workers combined: 0.021051, 0.019482, 0.019909, 0.021289, 0.020610, 0.018954, 0.019319
 
 ### Reproduction
 
@@ -91,6 +134,33 @@ PY
 ```
 
 Run the same four benchmark commands against `.tmp/bench-heavy`.
+For the deep-tree run, recreate this fixture:
+
+```sh
+python3 - <<'PY'
+from pathlib import Path
+root = Path('.tmp/bench-deep')
+for i in range(64):
+    project = root / f'project-{i:03d}'
+    package = project / 'node_modules' / 'pkg'
+    package.mkdir(parents=True, exist_ok=True)
+    for j in range(8):
+        (package / f'file-{j:02d}.dat').write_bytes(bytes([i % 256]) * 4096)
+    frontier = [project / 'source']
+    for depth in range(4):
+        next_frontier = []
+        for parent in frontier:
+            for branch in range(4):
+                child = parent / f'd{depth}-b{branch}'
+                child.mkdir(parents=True, exist_ok=True)
+                next_frontier.append(child)
+        frontier = next_frontier
+PY
+```
+
+Use the same benchmark commands with `.tmp/bench-deep`. The serial baseline
+was built from commit `dc09387`; create a temporary worktree at that commit
+and build a second binary to reproduce the comparison.
 `scripts/bench.py` reports wall time and result counts. It does
 not yet measure time to first TUI result, terminal frame latency, cold-cache
 behavior, disk variation, or comparative tools. No npkill/fd/dust/gdu/dua-cli/

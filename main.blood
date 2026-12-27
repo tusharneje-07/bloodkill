@@ -66,7 +66,7 @@ fn invalid_arg(message: str) needs { std.sys.Stdio, std.sys.Process } {
 }
 
 fn usage() -> str {
-    "BloodKill - dependency directory scanner\n\nUsage: bloodkill [options]\n\n  --path PATH       scan PATH (default: .)\n  --full            scan from / (skips /proc, /sys and /dev)\n  --type A,B        replace default names\n  --include A,B     add directory names\n  --exclude PATH    skip a directory subtree (repeatable)\n  --threads N       bound concurrent size workers (default: pool width)\n  --sort KEY        size, path, or type\n  --discovery-only  skip directory size calculation\n  --json            emit machine-readable JSON\n  --no-tui          use non-interactive output\n  --dry-run         confirm deletion without modifying the filesystem\n  --clear-cache     clear local cache and exit\n  --version         print version\n  --help            show this help\n"
+    "BloodKill - dependency directory scanner\n\nUsage: bloodkill [options]\n\n  --path PATH       scan PATH (default: .)\n  --full            scan from / (skips /proc, /sys and /dev)\n  --type A,B        replace default names\n  --include A,B     add directory names\n  --exclude PATH    skip a directory subtree (repeatable)\n  --threads N       bound CLI subtree discovery and size workers\n  --sort KEY        size, path, or type\n  --discovery-only  skip directory size calculation\n  --json            emit machine-readable JSON\n  --no-tui          use non-interactive output\n  --dry-run         confirm deletion without modifying the filesystem\n  --clear-cache     clear local cache and exit\n  --version         print version\n  --help            show this help\n"
 }
 
 fn split_names(value: str) -> Vec<str> {
@@ -263,10 +263,37 @@ fn merge_measured(move state: ScanState, move results: Vec<(Match, u64)>) -> Sca
     state
 }
 
+fn merge_discovered(move state: ScanState, move parts: Vec<ScanState>) -> ScanState {
+    for part in move parts {
+        state.directories += part.directories
+        state.errors += part.errors
+        for item in move part.matches { state.matches.push(item) }
+    }
+    state
+}
+
 fn scan_parallel(path: str, mut config: Config) -> ScanState needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let discovery_only = config.discovery_only
     config.discovery_only = true
-    let found = scan(path, ScanState { matches: Vec.new<Match>(), seen: Set.new<str>(), directories: 0, errors: 0 }, config)
+    let (entries, unreadable) = list_or_empty(path)
+    let found = ScanState { matches: Vec.new<Match>(), seen: Set.new<str>(), directories: 1, errors: if unreadable { 1 } else { 0 } }
+    let roots = Vec.new<str>()
+    for entry in entries {
+        let child = std.path.join(path, entry.name)
+        if excluded(child, config) || entry.kind != .Dir || should_skip(child, config.full) { continue }
+        if config.names.contains(entry.name) {
+            let .Some(meta) = stat_or_none(child) else { found.errors += 1; continue }
+            if meta.kind != .Dir { found.errors += 1; continue }
+            found.matches.push(Match { name: entry.name.clone(), path: child, size: 0, files: 0, age_days: age_days(meta), dev: meta.dev, inode: meta.inode, inode_hi: meta.inode_hi })
+        } else { roots.push(child) }
+    }
+    let parts = if roots.is_empty() { Vec.new<ScanState>() }
+    else if config.threads == 0 {
+        std.tasks.par_map_dynamic(roots.view_of(), 1u64, |child| scan(child, ScanState { matches: Vec.new<Match>(), seen: Set.new<str>(), directories: 0, errors: 0 }, config))
+    } else {
+        std.tasks.for_n_bounded(roots.len(), config.threads, |index| scan(roots[index], ScanState { matches: Vec.new<Match>(), seen: Set.new<str>(), directories: 0, errors: 0 }, config))
+    }
+    found = merge_discovered(move found, move parts)
     config.discovery_only = discovery_only
     if discovery_only || found.matches.is_empty() { return found }
     if config.threads == 0 {
@@ -937,6 +964,7 @@ test "parallel size calculation preserves matches and exact per-directory sizes"
         config.threads = 2
         let result = scan_parallel("/fixture", mut config)
         assert result.matches.len() == 3
+        assert result.directories == 4
         let total: u64 = 0
         let empty = false
         for item in result.matches {

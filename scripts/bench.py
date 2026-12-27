@@ -12,7 +12,7 @@ parser.add_argument("path")
 parser.add_argument("-n", "--runs", type=int, default=5)
 parser.add_argument("--bin", default="./bloodkill")
 parser.add_argument("--mode", choices=("combined", "discovery"), default="combined")
-parser.add_argument("--threads", type=int, help="size workers; omitted means pool width")
+parser.add_argument("--threads", type=int, help="discovery and size workers; omitted means pool width")
 args = parser.parse_args()
 if args.runs < 1:
     parser.error("--runs must be positive")

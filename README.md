@@ -81,9 +81,10 @@ TUI, use arrows or j/k to navigate, space to select, d to request deletion,
 confirm or cancel. --dry-run runs the same confirmation flow but
 does not modify the filesystem.
 
-`--threads N` bounds concurrent dependency-size walks in both modes. Omitting
-it uses Blood's work-stealing task pool. The TUI receives each match as soon as
-discovery finds it, then updates its size as parallel size walks finish.
+`--threads N` bounds concurrent root-subtree discovery and dependency-size
+walks in non-interactive scans. Omitting it uses Blood's work-stealing task
+pool. The TUI receives each match as soon as discovery finds it, then updates
+its size as parallel size walks finish.
 Relative exclude paths are resolved from the current working directory.
 
 Deletion permits configured match names, refuses system-critical parent paths,
