@@ -84,10 +84,11 @@ does not modify the filesystem.
 `--threads N` bounds concurrent dependency-size walks in both modes. Omitting
 it uses Blood's work-stealing task pool. The TUI receives each match as soon as
 discovery finds it, then updates its size as parallel size walks finish.
+Relative exclude paths are resolved from the current working directory.
 
-Deletion only permits the built-in dependency names, refuses protected parent
-paths, never follows symlinks during scanning, and revalidates the target with
-lstat immediately before remove_tree. Failures are reported per target.
+Deletion permits configured match names, refuses system-critical parent paths,
+never follows symlinks during scanning, and revalidates the target with lstat
+immediately before remove_tree. Failures are reported per target.
 
 ## Size semantics
 
@@ -96,6 +97,7 @@ Hard-linked files are counted once within each dependency directory. Symbolic
 links are reported neither as files nor as traversal targets.
 The TUI Age column shows whole days since the dependency directory's last
 metadata modification time.
+Unreadable directories are skipped and counted in the scan error total.
 
 ## Design notes
 
