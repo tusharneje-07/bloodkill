@@ -1,6 +1,7 @@
 Package {
     name: "bloodkill"
     version: "0.1.0"
+    toolchain: "0.0.24"
     entry: "bloodkill.main"
     deps: [Dep { name: "tui", source: .Blood, caps: [.Env], allow_ffi: true }]
     grants: [Grant { via: ["tui", "terminal"], caps: [.Env], allow_ffi: true }]

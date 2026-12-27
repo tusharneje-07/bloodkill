@@ -33,8 +33,21 @@ Blood is pre-alpha and requires the matching toolchain plus Clang 16+:
 Then:
 
     blood check
+    blood lint
     blood test --engine vm
     blood build
+
+Convenience targets are also available:
+
+    make check
+    make lint
+    make test
+    make build
+    make fixture
+    make cli PATH_ARG=.tmp/bloodkill-fixture
+    make json PATH_ARG=.tmp/bloodkill-fixture
+    make tui PATH_ARG=.tmp/bloodkill-fixture
+    make clean-fixture
 
 On a host with Clang 16+, run a scan with:
 
