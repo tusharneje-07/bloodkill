@@ -802,6 +802,8 @@ if [ -f package.blood ] && [ -f main.blood ] && [ -f workspace.blood ]; then
   "$blood_cmd" toolchain install "$app_toolchain" || die "Could not install project-pinned Blood toolchain $app_toolchain"
   case "$app_dest" in /*) ;; *) die "BLOODKILL_INSTALL_DIR must be an absolute path" ;; esac
   mkdir -p "$app_dest"
+  say "Fetching and verifying BloodKill dependencies ..."
+  (cd "$app_root" && "$blood_cmd" pkg fetch) || die "BloodKill dependency fetch failed"
   say "Building BloodKill from $app_root ..."
   (cd "$app_root" && "$blood_cmd" build --release -o "$app_dest/bloodkill.new") || die "BloodKill build failed"
   chmod 0755 "$app_dest/bloodkill.new"

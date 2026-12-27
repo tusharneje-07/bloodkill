@@ -95,6 +95,18 @@ Raw deep-fixture samples, seconds:
 - one worker combined: 0.058667, 0.057140, 0.058530, 0.055344, 0.058518, 0.059775, 0.056956
 - four workers combined: 0.021051, 0.019482, 0.019909, 0.021289, 0.020610, 0.018954, 0.019319
 
+### TUI responsiveness
+
+Five PTY runs against the deep fixture measured process startup to the first
+visible dependency row and to the `SCAN COMPLETE` screen. The median for both
+was 162.2 ms on a 140 by 40 terminal. The scan completed before the first
+scheduled 160 ms TUI redraw on this local fixture, so both events appeared in
+the same frame and have the same measured time here. `bench_tui.py` verifies
+the result row, completion state, clean exit, and alternate-screen restoration.
+
+- first visible result: 0.162559, 0.162178, 0.163194, 0.161823, 0.161847
+- scan complete: 0.162559, 0.162178, 0.163194, 0.161823, 0.161847
+
 ### Reproduction
 
 Build the binary and create the small fixture:
@@ -161,7 +173,13 @@ PY
 Use the same benchmark commands with `.tmp/bench-deep`. The serial baseline
 was built from commit `dc09387`; create a temporary worktree at that commit
 and build a second binary to reproduce the comparison.
+Measure interactive latency with:
+
+```sh
+python3 scripts/bench_tui.py .tmp/bench-deep -n 5 --bin .tmp/bloodkill
+```
+
 `scripts/bench.py` reports wall time and result counts. It does
-not yet measure time to first TUI result, terminal frame latency, cold-cache
-behavior, disk variation, or comparative tools. No npkill/fd/dust/gdu/dua-cli/
-ncdu comparison has been run, so no comparative speed claim is made.
+not yet measure terminal frame latency, cold-cache behavior, disk variation,
+or comparative tools. No npkill/fd/dust/gdu/dua-cli/ncdu comparison has been
+run, so no comparative speed claim is made.

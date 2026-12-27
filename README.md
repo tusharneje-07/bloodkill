@@ -83,9 +83,9 @@ confirm or cancel. --dry-run runs the same confirmation flow but
 does not modify the filesystem.
 
 `--threads N` bounds concurrent root-subtree discovery and dependency-size
-walks in non-interactive scans. Omitting it uses Blood's work-stealing task
-pool. The TUI receives each match as soon as discovery finds it, then updates
-its size as parallel size walks finish.
+walks in both modes. Omitting it uses Blood's work-stealing task pool. The TUI
+starts its background scan after opening, streams rows as parallel root
+subtrees discover them, then updates sizes as parallel size walks finish.
 Relative exclude paths are resolved from the current working directory.
 The deletion confirmation lists selected paths and uses up/down to scroll them.
 `--one-file-system` skips directory subtrees on a different device than the
