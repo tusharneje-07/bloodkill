@@ -86,6 +86,7 @@ walks in non-interactive scans. Omitting it uses Blood's work-stealing task
 pool. The TUI receives each match as soon as discovery finds it, then updates
 its size as parallel size walks finish.
 Relative exclude paths are resolved from the current working directory.
+The deletion confirmation lists selected paths and uses up/down to scroll them.
 
 Deletion permits configured match names, refuses system-critical parent paths,
 never follows symlinks during scanning, and checks the target's device/inode
