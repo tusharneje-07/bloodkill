@@ -1,9 +1,8 @@
 Package {
     name: "bloodkill"
     version: "0.1.0"
-    toolchain: "0.0.24"
     entry: "bloodkill.main"
-    deps: [Dep { name: "tui", source: .Blood, caps: [.Env], allow_ffi: true }]
+    deps: [Dep { name: "tui", source: .Blood, caps: [.Env], allow_ffi: true }, Dep { name: "batatui", source: .Path { path: "./vendor/batatui" }, caps: [.Clock, .Env, .Fs, .Process, .Stdio, .Tty], allow_ffi: true }]
     grants: [Grant { via: ["tui", "terminal"], caps: [.Env], allow_ffi: true }]
     ffi: Ffi {}
 }
