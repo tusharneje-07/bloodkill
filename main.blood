@@ -31,7 +31,7 @@ struct ScanState {
 }
 
 @derive(Show)
-enum TuiMsg { Redraw, Quit, Progress(u64, u64), Found(Match, u64, u64), Finished(u64, u64) }
+enum TuiMsg { Redraw, Quit, Progress(u64, u64), Found(Match, u64, u64), Sized(Match), Finished(u64, u64) }
 
 struct TuiState {
     matches: Vec<Match>
@@ -63,7 +63,7 @@ fn invalid_arg(message: str) needs { std.sys.Stdio, std.sys.Process } {
 }
 
 fn usage() -> str {
-    "BloodKill - dependency directory scanner\n\nUsage: bloodkill [options]\n\n  --path PATH       scan PATH (default: .)\n  --full            scan from / (skips /proc, /sys and /dev)\n  --type A,B        replace default names\n  --include A,B     add directory names\n  --exclude PATH    skip a directory subtree (repeatable)\n  --threads N       size workers in non-interactive mode (default: pool width)\n  --sort KEY        size, path, or type\n  --discovery-only  skip directory size calculation\n  --json            emit machine-readable JSON\n  --no-tui          use non-interactive output\n  --dry-run         confirm deletion without modifying the filesystem\n  --clear-cache     clear local cache and exit\n  --version         print version\n  --help            show this help\n"
+    "BloodKill - dependency directory scanner\n\nUsage: bloodkill [options]\n\n  --path PATH       scan PATH (default: .)\n  --full            scan from / (skips /proc, /sys and /dev)\n  --type A,B        replace default names\n  --include A,B     add directory names\n  --exclude PATH    skip a directory subtree (repeatable)\n  --threads N       bound concurrent size workers (default: pool width)\n  --sort KEY        size, path, or type\n  --discovery-only  skip directory size calculation\n  --json            emit machine-readable JSON\n  --no-tui          use non-interactive output\n  --dry-run         confirm deletion without modifying the filesystem\n  --clear-cache     clear local cache and exit\n  --version         print version\n  --help            show this help\n"
 }
 
 fn split_names(value: str) -> Vec<str> {
@@ -268,18 +268,35 @@ fn scan_live(path: str, move state: ScanState, config: Config, move sink: std.sy
         if excluded(child, config) { continue }
         if entry.kind != .Dir || should_skip(child, config.full) { continue }
         if config.names.contains(entry.name) {
-            let item = if config.discovery_only { Match { name: entry.name.clone(), path: child, size: 0, files: 0, age_days: 0 } }
-            else {
-                let measured = size_dir(child, move state)
-                state = measured.2
-                Match { name: entry.name.clone(), path: child, size: measured.0, files: measured.1, age_days: age_days(child) }
-            }
-            if config.discovery_only { item.age_days = age_days(item.path) }
+            let item = Match { name: entry.name.clone(), path: child, size: 0, files: 0, age_days: age_days(child) }
             state.matches.push(Match { name: item.name.clone(), path: item.path.clone(), size: item.size, files: item.files, age_days: item.age_days })
             let found_sink = sink.share()
             let _ = std.sync.Sink.send(found_sink, TuiMsg.Found(item, state.directories, state.errors))
             std.sync.Sink.release(move found_sink)
         } else { state = scan_live(child, move state, config, sink.share()) }
+    }
+    state
+}
+
+fn measure_and_publish(item: Match, move sink: std.sync.Sink<TuiMsg>) -> Match needs { std.sys.Fs } {
+    defer { std.sync.Sink.release(move sink) }
+    let measured = measure_match(item)
+    let publish = sink.share()
+    let update = Match { name: measured.name.clone(), path: measured.path.clone(), size: measured.size, files: measured.files, age_days: measured.age_days }
+    let _ = std.sync.Sink.send(publish, TuiMsg.Sized(update))
+    std.sync.Sink.release(move publish)
+    measured
+}
+
+fn size_live(move state: ScanState, config: Config, move sink: std.sync.Sink<TuiMsg>) -> ScanState needs { std.sys.Fs, std.tasks.Tasks } {
+    defer { std.sync.Sink.release(move sink) }
+    if config.discovery_only || state.matches.is_empty() || std.tasks.scope_cancelled() { return state }
+    if config.threads == 0 {
+        let measured = std.tasks.par_map_dynamic(state.matches.view_of(), 1u64, |item| measure_and_publish(item, sink.share()))
+        state.matches = measured
+    } else {
+        let measured = std.tasks.for_n_bounded(state.matches.len(), config.threads, |index| measure_and_publish(state.matches[index], sink.share()))
+        state.matches = measured
     }
     state
 }
@@ -541,6 +558,19 @@ fn tui_on(mut app: TuiState, move msg: TuiMsg) -> tui.Action {
         TuiMsg.Quit => tui.Action.Quit,
         TuiMsg.Progress(dirs, errors) => { app.directories_scanned = dirs; app.errors = errors; tui.Action.Redraw },
         TuiMsg.Found(item, dirs, errors) => { app.matches.push(item); sort_matches(mut app.matches, app.sort); app.directories_scanned = dirs; app.errors = errors; tui.Action.Redraw },
+        TuiMsg.Sized(item) => {
+            let i: u64 = 0
+            while i < app.matches.len() {
+                if app.matches[i].path == item.path {
+                    app.matches[i].size = item.size
+                    app.matches[i].files = item.files
+                    break
+                }
+                i += 1
+            }
+            sort_matches(mut app.matches, app.sort)
+            tui.Action.Redraw
+        },
         TuiMsg.Finished(dirs, errors) => { app.directories_scanned = dirs; app.errors = errors; app.scan_finished = true; tui.Action.Redraw },
     }
 }
@@ -616,6 +646,7 @@ fn run_tui(config: Config, dry_run: bool) -> TuiState needs {
         std.tasks.fiber_sleep(100_000_000u64)
         let initial = ScanState { matches: Vec.new<Match>(), seen: Set.new<str>(), directories: 0, errors: 0 }
         let state = scan_live(config.root, move initial, config, sink.share())
+        let state = size_live(move state, config, sink.share())
         let finish_sink = sink.share()
         let _ = std.sync.Sink.send(finish_sink, TuiMsg.Finished(state.directories, state.errors))
         std.sync.Sink.release(move finish_sink)
@@ -752,6 +783,15 @@ test "TUI filter keeps stable references to streamed match records" {
     let visible = visible_indices(app)
     assert visible.len() == 1
     assert app.matches[visible[0]].name == ".venv"
+}
+
+test "TUI applies parallel size updates to streamed rows" {
+    let matches: Vec<Match> = [Match { name: "node_modules", path: "/repo/node_modules", size: 0, files: 0, age_days: 2 }]
+    let app = TuiState { matches, selected: Set.new<str>(), cursor: 0, confirm: false, confirmed: false, dry_run: false, frame: 0, directories_scanned: 1, errors: 0, scan_finished: false, sort: "size", filter: "", searching: false }
+    let updated = Match { name: "node_modules", path: "/repo/node_modules", size: 8192, files: 4, age_days: 2 }
+    let _ = tui_on(mut app, TuiMsg.Sized(updated))
+    assert app.matches[0].size == 8192
+    assert app.matches[0].files == 4
 }
 
 test "human size formatting" {
