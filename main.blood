@@ -12,6 +12,7 @@ struct Config {
     excludes: Vec<str>
     sort: str
     discovery_only: bool
+    threads: u64
 }
 @derive(Show)
 struct Match {
@@ -53,11 +54,16 @@ fn defaults() -> Config {
     names.push("node_modules")
     names.push("venv")
     names.push(".venv")
-    Config { root: ".", names, json: false, full: false, no_tui: false, dry_run: false, clear_cache: false, excludes: Vec.new<str>(), sort: "size", discovery_only: false }
+    Config { root: ".", names, json: false, full: false, no_tui: false, dry_run: false, clear_cache: false, excludes: Vec.new<str>(), sort: "size", discovery_only: false, threads: 0 }
+}
+
+fn invalid_arg(message: str) needs { std.sys.Stdio, std.sys.Process } {
+    std.sys.Stdio.eprintln("bloodkill: ${message}\n")
+    std.sys.Process.exit(2)
 }
 
 fn usage() -> str {
-    "BloodKill - dependency directory scanner\n\nUsage: bloodkill [options]\n\n  --path PATH       scan PATH (default: .)\n  --full            scan from / (skips /proc, /sys and /dev)\n  --type A,B        replace default names\n  --include A,B     add directory names\n  --exclude PATH    skip a directory subtree (repeatable)\n  --sort KEY        size, path, or type\n  --discovery-only  skip directory size calculation\n  --json            emit machine-readable JSON\n  --no-tui          use non-interactive output\n  --dry-run         confirm deletion without modifying the filesystem\n  --clear-cache     clear local cache and exit\n  --version         print version\n  --help            show this help\n"
+    "BloodKill - dependency directory scanner\n\nUsage: bloodkill [options]\n\n  --path PATH       scan PATH (default: .)\n  --full            scan from / (skips /proc, /sys and /dev)\n  --type A,B        replace default names\n  --include A,B     add directory names\n  --exclude PATH    skip a directory subtree (repeatable)\n  --threads N       size workers in non-interactive mode (default: pool width)\n  --sort KEY        size, path, or type\n  --discovery-only  skip directory size calculation\n  --json            emit machine-readable JSON\n  --no-tui          use non-interactive output\n  --dry-run         confirm deletion without modifying the filesystem\n  --clear-cache     clear local cache and exit\n  --version         print version\n  --help            show this help\n"
 }
 
 fn split_names(value: str) -> Vec<str> {
@@ -69,20 +75,22 @@ fn split_names(value: str) -> Vec<str> {
     names
 }
 
-fn parse_args(move args: Vec<str>) -> Config needs { std.sys.Stdio } fails { std.sys.IoError } {
+fn parse_args(move args: Vec<str>) -> Config needs { std.sys.Stdio, std.sys.Process } fails { std.sys.IoError } {
     let config = defaults()
     let i: u64 = 0
     while i < args.len() {
         let arg = args[i]
         if arg == "--help" || arg == "-h" {
             std.sys.Stdio.write_out(usage())?
+            std.sys.Process.exit(0)
             return config
         }
         if arg == "--version" {
             std.sys.Stdio.write_out("bloodkill 0.1.0\n")?
+            std.sys.Process.exit(0)
             return config
         }
-        if arg == "--json" { config.json = true }
+        if arg == "--json" { config.json = true; config.no_tui = true }
         else if arg == "--no-tui" { config.no_tui = true }
         else if arg == "--dry-run" { config.dry_run = true }
         else if arg == "--clear-cache" { config.clear_cache = true }
@@ -91,33 +99,42 @@ fn parse_args(move args: Vec<str>) -> Config needs { std.sys.Stdio } fails { std
         else if arg == "--path" {
             i += 1
             if i < args.len() { config.root = args[i].clone() }
-            else { std.sys.Stdio.eprintln("bloodkill: --path requires a directory\n") }
+            else { invalid_arg("--path requires a directory") }
         }
         else if arg == "--type" {
             i += 1
             if i < args.len() { config.names = split_names(args[i].clone()) }
-            else { std.sys.Stdio.eprintln("bloodkill: --type requires a comma-separated list\n") }
+            else { invalid_arg("--type requires a comma-separated list") }
         }
         else if arg == "--include" {
             i += 1
             if i < args.len() { for name in split_names(args[i].clone()) { if !config.names.contains(name.clone()) { config.names.push(name.clone()) } } }
-            else { std.sys.Stdio.eprintln("bloodkill: --include requires a comma-separated list\n") }
+            else { invalid_arg("--include requires a comma-separated list") }
         }
         else if arg == "--exclude" {
             i += 1
             if i < args.len() { config.excludes.push(args[i].clone()) }
-            else { std.sys.Stdio.eprintln("bloodkill: --exclude requires a path\n") }
+            else { invalid_arg("--exclude requires a path") }
         }
         else if arg == "--sort" {
             i += 1
-            if i < args.len() { config.sort = args[i].clone() }
-            if config.sort != "size" && config.sort != "path" && config.sort != "type" { std.sys.Stdio.eprintln("bloodkill: --sort must be size, path, or type\n"); config.sort = "size" }
+            if i >= args.len() { invalid_arg("--sort requires size, path, or type") }
+            config.sort = args[i].clone()
+            if config.sort != "size" && config.sort != "path" && config.sort != "type" { invalid_arg("--sort must be size, path, or type") }
         }
         else if arg == "--threads" {
             i += 1
-            std.sys.Stdio.eprintln("bloodkill: --threads is not supported yet; using automatic scanning\n")
+            if i >= args.len() { invalid_arg("--threads requires a positive integer") }
+            else {
+                let parsed: Option<u64> = try { .Some(std.num.parse_u64(args[i])?) } catch {
+                    std.Malformed { .. } => .None,
+                    std.Overflow { .. } => .None,
+                }
+                if parsed is .Some(count) && count > 0 { config.threads = count }
+                else { invalid_arg("--threads requires a positive integer") }
+            }
         }
-        else { std.sys.Stdio.eprintln("bloodkill: unknown option '$arg'\n") }
+        else { invalid_arg("unknown option '$arg'") }
         i += 1
     }
     config
@@ -160,6 +177,13 @@ fn list_or_empty(path: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } {
 
 fn stat_or_none(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } {
     try { .Some(std.sys.Fs.lstat(path)?) } catch { std.sys.IoError { .. } => .None }
+}
+
+fn age_days(path: str) -> u64 needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(meta) = stat_or_none(path) else { return 0 }
+    let now_ns = std.sys.Clock.wall().ns
+    if now_ns <= meta.modified.ns { return 0 }
+    ((now_ns - meta.modified.ns) / 86_400_000_000_000).to_u64()
 }
 
 fn size_dir(path: str, move state: ScanState) -> (u64, u64, ScanState) needs { std.sys.Fs } {
@@ -207,7 +231,28 @@ fn scan(path: str, move state: ScanState, config: Config) -> ScanState needs { s
     state
 }
 
-fn scan_live(path: str, move state: ScanState, config: Config, move sink: std.sync.Sink<TuiMsg>) -> ScanState needs { std.sys.Fs, std.tasks.Tasks } {
+fn measure_match(item: Match) -> Match needs { std.sys.Fs } {
+    let measured = size_dir(item.path, ScanState { matches: Vec.new<Match>(), seen: Set.new<str>(), directories: 0, errors: 0 })
+    Match { name: item.name.clone(), path: item.path.clone(), size: measured.0, files: measured.1, age_days: item.age_days }
+}
+
+fn scan_parallel(path: str, mut config: Config) -> ScanState needs { std.sys.Fs, std.tasks.Tasks } {
+    let discovery_only = config.discovery_only
+    config.discovery_only = true
+    let found = scan(path, ScanState { matches: Vec.new<Match>(), seen: Set.new<str>(), directories: 0, errors: 0 }, config)
+    config.discovery_only = discovery_only
+    if discovery_only || found.matches.is_empty() { return found }
+    if config.threads == 0 {
+        let measured = std.tasks.par_map_dynamic(found.matches.view_of(), 1u64, |item| measure_match(item))
+        found.matches = measured
+    } else {
+        let measured = std.tasks.for_n_bounded(found.matches.len(), config.threads, |index| measure_match(found.matches[index]))
+        found.matches = measured
+    }
+    found
+}
+
+fn scan_live(path: str, move state: ScanState, config: Config, move sink: std.sync.Sink<TuiMsg>) -> ScanState needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     defer { std.sync.Sink.release(move sink) }
     if std.tasks.scope_cancelled() || should_skip(path, config.full) { return state }
     let entries = list_or_empty(path)
@@ -227,8 +272,9 @@ fn scan_live(path: str, move state: ScanState, config: Config, move sink: std.sy
             else {
                 let measured = size_dir(child, move state)
                 state = measured.2
-                Match { name: entry.name.clone(), path: child, size: measured.0, files: measured.1, age_days: 0 }
+                Match { name: entry.name.clone(), path: child, size: measured.0, files: measured.1, age_days: age_days(child) }
             }
+            if config.discovery_only { item.age_days = age_days(item.path) }
             state.matches.push(Match { name: item.name.clone(), path: item.path.clone(), size: item.size, files: item.files, age_days: item.age_days })
             let found_sink = sink.share()
             let _ = std.sync.Sink.send(found_sink, TuiMsg.Found(item, state.directories, state.errors))
@@ -590,16 +636,6 @@ fn run_tui(config: Config, dry_run: bool) -> TuiState needs {
         filter: "",
         searching: false,
     }
-    let now_ns = std.sys.Clock.wall().ns
-    let i: u64 = 0
-    while i < app.matches.len() {
-        let stat = stat_or_none(app.matches[i].path.clone())
-        if stat is .Some(meta) {
-            let elapsed = now_ns - meta.modified.ns
-            if elapsed > 0 { app.matches[i].age_days = (elapsed / 86_400_000_000_000).to_u64() }
-        }
-        i += 1
-    }
     let caps = terminal.caps_from_env()
     let runtime = tui.Runtime.new<TuiMsg>(80u16, 24u16, ui.tokens.Theme.Dark, caps, tui.RunConfig { title: "BloodKill", tick_ms: 160u64 })
     let wake = terminal.WakeChannel.open()
@@ -669,11 +705,12 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError } {
             return
         }
         if config.no_tui {
-            let initial = ScanState { matches: Vec.new<Match>(), seen: Set.new<str>(), directories: 0, errors: 0 }
-            let state = scan(config.root, move initial, config)
+            config.root = std.path.resolve(config.root)?
+            let state = scan_parallel(config.root, mut config)
             sort_matches(mut state.matches, config.sort)
             output(state, config)?
         } else {
+            config.root = std.path.resolve(config.root)?
             let app = run_tui(config, config.dry_run)
             if app.confirmed { delete_confirmed(app, config.dry_run)? }
         }
@@ -757,6 +794,36 @@ test "full scan virtual filesystem exclusions" {
     assert should_skip("/dev/null", true)
     assert !should_skip("/home", true)
     assert !should_skip("/proc", false)
+}
+
+test "parallel size calculation preserves matches and exact per-directory sizes" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("/fixture/one/node_modules/pkg")?
+        std.sys.Fs.write("/fixture/one/node_modules/pkg/a", b"12345")?
+        std.sys.Fs.make_dir_all("/fixture/two/venv")?
+        std.sys.Fs.write("/fixture/two/venv/b", b"123")?
+        std.sys.Fs.make_dir_all("/fixture/three/.venv")?
+        let config = defaults()
+        config.threads = 2
+        let result = scan_parallel("/fixture", mut config)
+        assert result.matches.len() == 3
+        let total: u64 = 0
+        let empty = false
+        for item in result.matches {
+            total += item.size
+            if item.name == "node_modules" { assert item.size == 5 && item.files == 1 }
+            if item.name == "venv" { assert item.size == 3 && item.files == 1 }
+            if item.name == ".venv" { empty = item.size == 0 && item.files == 0 }
+        }
+        assert total == 8
+        assert empty
+        config.threads = 0
+        let pooled = scan_parallel("/fixture", mut config)
+        assert pooled.matches.len() == 3
+        let pool_total: u64 = 0
+        for item in pooled.matches { pool_total += item.size }
+        assert pool_total == total
+    }
 }
 
 test "deletion guard protects parents and custom names" {

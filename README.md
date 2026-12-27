@@ -68,15 +68,22 @@ On a host with Clang 16+, run a scan with:
     bloodkill --type node_modules,venv
     bloodkill --include target
     bloodkill --exclude /path/to/skip
+    bloodkill --threads 8 --no-tui
     bloodkill --sort size
     bloodkill --json
     bloodkill --dry-run
 
-The default mode opens the TUI. Use --no-tui for reporting-only output. In the
+The default mode opens the TUI. `--json` selects non-interactive JSON output;
+use `--no-tui` for a human-readable report. Paths in result records are
+resolved absolute paths. In the
 TUI, use arrows or j/k to navigate, space to select, d to request deletion,
 `s` to cycle size/path/type sorting, `/` to filter by path/name, and y/n to
 confirm or cancel. --dry-run runs the same confirmation flow but
 does not modify the filesystem.
+
+In non-interactive mode, `--threads N` bounds concurrent dependency-size walks.
+Omitting it uses the Blood task-pool width. Directory discovery stays a single
+traversal, and candidate size walks run independently after discovery.
 
 Deletion only permits the built-in dependency names, refuses protected parent
 paths, never follows symlinks during scanning, and revalidates the target with
@@ -85,8 +92,10 @@ lstat immediately before remove_tree. Failures are reported per target.
 ## Size semantics
 
 Reported sizes are apparent byte sizes (stat.len), not allocated blocks.
-Hard-linked files are counted once during each process. Symbolic links are
-reported neither as files nor as traversal targets.
+Hard-linked files are counted once within each dependency directory. Symbolic
+links are reported neither as files nor as traversal targets.
+The TUI Age column shows whole days since the dependency directory's last
+metadata modification time.
 
 ## Design notes
 
