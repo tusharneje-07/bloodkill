@@ -19,13 +19,16 @@ jobs:
       - name: Install native build tools
         run: sudo apt-get update && sudo apt-get install -y clang
       - name: Install Blood toolchain and BloodKill
-        run: ./install.sh
-      - name: Check
-        run: "$HOME/.local/bin/bloodkill" --version
+        run: |
+          curl -fsSL https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh -o /tmp/blood-install.sh
+          sh /tmp/blood-install.sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          "$HOME/.blood/bin/blood" toolchain install 0.0.24
       - name: Blood checks
         run: |
-          export PATH="$HOME/.blood/bin:$PATH"
           blood check
           blood test --engine native
           blood lint main.blood
           blood build --release -o /tmp/bloodkill-ci
+      - name: Verify binary
+        run: /tmp/bloodkill-ci --version
