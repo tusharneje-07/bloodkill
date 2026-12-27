@@ -9,7 +9,6 @@ struct Config {
     no_tui: bool
     dry_run: bool
 }
-
 struct Match {
     name: str
     path: str
@@ -187,17 +186,25 @@ fn output(state: ScanState, config: Config) needs { std.sys.Stdio } fails { std.
 }
 
 fn tui_draw(mut app: TuiState, mut view: tui.View<TuiMsg>) {
-    view.text("BLOODKILL")
-    view.text("j/k or arrows: move   space: select   d: delete   q: quit")
-    if app.confirm {
-        if app.dry_run { view.text("DRY RUN: confirm selected paths? [y/n]") }
-        else { view.text("DELETE selected paths? [y/n]") }
-    }
-    else {
-        for item in app.matches {
-            let marker = if app.selected.contains(item.path.clone()) { "[x] " } else { "[ ] " }
-            let focus = if item.path == app.matches[app.cursor].path { "> " } else { "  " }
-            view.text_untrusted("${focus}${marker}${item.name}  ${human_size(item.size)}  ${item.path}")
+    view.col(tui.Box { width: .Fill, height: .Fill, padding: .all(1), gap: 1 }) { mut view =>
+        view.text("BLOODKILL")
+        view.text("j/k or arrows: move   space: select   d: delete   q: quit")
+        view.text("Matches: ${app.matches.len()}")
+        if app.confirm {
+            if app.dry_run { view.text("DRY RUN: confirm selected paths? [y/n]") }
+            else { view.text("DELETE selected paths? [y/n]") }
+        }
+        else {
+            if app.matches.is_empty() {
+                view.text("No dependency directories found.")
+            }
+            else {
+                for item in app.matches {
+                    let marker = if app.selected.contains(item.path.clone()) { "[x] " } else { "[ ] " }
+                    let focus = if item.path == app.matches[app.cursor].path { "> " } else { "  " }
+                    view.text_untrusted("${focus}${marker}${item.name}  ${human_size(item.size)}  ${item.path}")
+                }
+            }
         }
     }
 }
