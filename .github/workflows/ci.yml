@@ -20,10 +20,9 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y clang
       - name: Install Blood toolchain and BloodKill
         run: |
-          curl -fsSL https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh -o /tmp/blood-install.sh
-          sh /tmp/blood-install.sh
+          ./install.sh
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
-          "$HOME/.blood/bin/blood" toolchain install 0.0.24
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Blood checks
         run: |
           blood check
@@ -31,4 +30,4 @@ jobs:
           blood lint main.blood
           blood build --release -o /tmp/bloodkill-ci
       - name: Verify binary
-        run: /tmp/bloodkill-ci --version
+        run: bloodkill --version

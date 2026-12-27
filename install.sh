@@ -796,6 +796,10 @@ if [ -f package.blood ] && [ -f main.blood ] && [ -f workspace.blood ]; then
   command -v clang >/dev/null 2>&1 || die "Clang 16 or newer is required to build BloodKill"
   app_root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
   app_dest=${BLOODKILL_INSTALL_DIR:-${HOME:?HOME is not set}/.local/bin}
+  app_toolchain=$(sed -n 's/.*toolchain:[[:space:]]*"\([^"]*\)".*/\1/p' "$app_root/workspace.blood")
+  [ -n "$app_toolchain" ] || die "Could not read the Blood toolchain pinned by workspace.blood"
+  say "Installing project-pinned Blood toolchain $app_toolchain ..."
+  "$blood_cmd" toolchain install "$app_toolchain" || die "Could not install project-pinned Blood toolchain $app_toolchain"
   case "$app_dest" in /*) ;; *) die "BLOODKILL_INSTALL_DIR must be an absolute path" ;; esac
   mkdir -p "$app_dest"
   say "Building BloodKill from $app_root ..."
