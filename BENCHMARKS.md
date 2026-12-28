@@ -41,6 +41,18 @@ maximum RSS, 0.20 s system CPU time, 0.02 s user CPU time, and 1,614% CPU as
 reported by `/usr/bin/time -v`; short-run timing resolution is coarse. The
 parallel-discovery release binary was 1,321,496 bytes.
 
+### Discovery-only comparison with `fd`
+
+Seven warm-cache runs used the deep fixture above on the same Linux x86_64
+host. Both tools searched the same root for directories named `node_modules`,
+`venv`, or `.venv`; BloodKill used `--discovery-only` and `fd` used hidden,
+no-ignore directory matching. Both returned 64 paths. BloodKill's median
+process-and-scan time was 13.73 ms and `fd`'s was 18.10 ms in this run. This
+single local fixture is not evidence of a general speed advantage.
+
+- BloodKill: 0.016087, 0.014207, 0.014458, 0.012338, 0.013688, 0.013440, 0.013728
+- fd: 0.022126, 0.020072, 0.018018, 0.018085, 0.018100, 0.016998, 0.018910
+
 ### Raw samples
 
 Small fixture, seconds:
@@ -186,9 +198,10 @@ for i in range(1500):
     (target / 'payload.bin').write_bytes(bytes([i % 251]) * 4096)
 PY
 python3 scripts/bench_tui.py .tmp/bench-live -n 5 --bin .tmp/bloodkill
+python3 scripts/bench_discovery_compare.py .tmp/bench-deep -n 7 --bin .tmp/bloodkill
 ```
 
 `scripts/bench.py` reports wall time and result counts. It does
 not yet measure terminal frame latency, cold-cache behavior, disk variation,
-or comparative tools. No npkill/fd/dust/gdu/dua-cli/ncdu comparison has been
-run, so no comparative speed claim is made.
+or comparative full scans. The `fd` numbers above cover discovery only;
+npkill, dust, gdu, dua-cli, and ncdu were unavailable on this host.
