@@ -49,11 +49,12 @@ npkill was 1.0.0 under Node v26.15.1. All three
 searched the same root for `node_modules`, `venv`, and `.venv`; BloodKill used
 `--discovery-only`, `fd` used hidden no-ignore directory matching, and npkill
 used `--no-stats --json-stream --no-ignore-default`.
-Each command returned 64 paths. Timings include executable startup as well as
-the discovery scan. Median process-to-exit times were 14.67 ms for BloodKill,
-18.61 ms for `fd`, and 195.75 ms for npkill on this fixture. This result is
-limited to this machine, workload, and tool versions; it does not establish a
-general performance ranking.
+The benchmark harness compared the exact canonical path sets from all three
+tools; each returned the same 64 paths. Timings include executable startup as
+well as the discovery scan. Median process-to-exit times were 14.45 ms for
+BloodKill, 18.18 ms for `fd`, and 200.27 ms for npkill on this fixture. This
+result is limited to this machine, workload, and tool versions; it does not
+establish a general performance ranking.
 
 The npkill 1.0.0 walker explores depth-first in 10 ms slices and shares queued
 directories with idle workers. Its worker reports allocated blocks when the
@@ -61,9 +62,9 @@ platform provides them (`blocks * 512`), while BloodKill reports apparent
 file lengths and de-duplicates hard links. Size-inclusive timings are
 therefore omitted because the reported quantities are not equivalent.
 
-- BloodKill: 0.015148, 0.015053, 0.013870, 0.014085, 0.013973, 0.014689, 0.014673
-- fd: 0.019157, 0.018609, 0.018164, 0.016615, 0.019197, 0.016783, 0.020766
-- npkill 1.0.0: 0.202633, 0.195749, 0.194414, 0.201498, 0.194479, 0.189433, 0.198420
+- BloodKill: 0.014849, 0.014907, 0.013838, 0.014062, 0.014468, 0.014314, 0.014448
+- fd: 0.017324, 0.021186, 0.016961, 0.018181, 0.017482, 0.019115, 0.020081
+- npkill 1.0.0: 0.201826, 0.193687, 0.197479, 0.198704, 0.205467, 0.200270, 0.207016
 
 ### BloodKill resource telemetry
 

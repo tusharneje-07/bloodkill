@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Compare BloodKill and fd directory discovery on the same tree."""
+"""Compare exact BloodKill, fd, and optional npkill discovery path sets."""
 import argparse
 import json
-import re
 import shutil
 import statistics
 import subprocess
@@ -27,7 +26,7 @@ if not Path(binary).is_file():
     parser.error(f"BloodKill executable not found: {binary}")
 
 commands = {
-    "bloodkill": [binary, "--path", root, "--no-tui", "--discovery-only"],
+    "bloodkill": [binary, "--path", root, "--discovery-only", "--json"],
     "fd": [fd, "--hidden", "--no-ignore", "--type", "d",
            r"^(node_modules|venv|\.venv)$", root],
 }
@@ -42,7 +41,16 @@ if args.npkill:
         "--no-stats", "--json-stream", "--no-ignore-default",
     ]
 samples = {name: [] for name in commands}
-counts = {}
+path_sets = {name: [] for name in commands}
+
+
+def canonical(path):
+    candidate = Path(path)
+    if not candidate.is_absolute():
+        candidate = Path(root) / candidate
+    return str(candidate.resolve())
+
+
 for run_index in range(args.runs):
     names = list(commands)
     if run_index % 2:
@@ -53,27 +61,31 @@ for run_index in range(args.runs):
         result = subprocess.run(command, check=True, text=True, capture_output=True)
         samples[name].append(time.perf_counter() - started)
         if name == "bloodkill":
-            match = re.search(r"Matches: (\d+)", result.stdout)
-            if match is None:
-                raise RuntimeError("BloodKill output omitted its match count")
-            count = int(match.group(1))
+            found = {canonical(item["path"]) for item in json.loads(result.stdout)["matches"]}
+        elif name == "fd":
+            found = {canonical(line) for line in result.stdout.splitlines() if line}
         else:
-            lines = [line for line in result.stdout.splitlines() if line]
-            if name == "npkill":
-                for line in lines:
-                    json.loads(line)["result"]["path"]
-            count = len(lines)
-        if name in counts and counts[name] != count:
-            raise RuntimeError(f"{name} returned inconsistent result counts")
-        counts[name] = count
+            found = {
+                canonical(json.loads(line)["result"]["path"])
+                for line in result.stdout.splitlines() if line
+            }
+        if path_sets[name] and path_sets[name][-1] != found:
+            raise RuntimeError(f"{name} returned inconsistent path sets across runs")
+        path_sets[name].append(found)
 
-if counts["bloodkill"] != counts["fd"]:
-    raise RuntimeError(f"result count mismatch: {counts}")
+reference = path_sets["bloodkill"][-1]
+for name, runs in path_sets.items():
+    found = runs[-1]
+    if found != reference:
+        missing = sorted(reference - found)
+        extra = sorted(found - reference)
+        raise RuntimeError(f"{name} path mismatch: missing={missing}, extra={extra}")
 print(json.dumps({
     "root": root,
     "runs": args.runs,
     "operation": "directory discovery only; no size calculation",
-    "matches": counts,
+    "matches": {name: len(values[-1]) for name, values in path_sets.items()},
+    "equivalent_path_sets": True,
     "seconds": samples,
     "median_seconds": {name: statistics.median(values)
                        for name, values in samples.items()},
