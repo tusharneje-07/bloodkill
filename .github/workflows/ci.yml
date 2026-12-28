@@ -27,7 +27,7 @@ jobs:
         run: |
           blood check
           blood test --engine native
-          blood lint main.blood
+          blood lint main.blood config.blood scanner.blood tui.blood cleanup.blood
           blood build --release -o /tmp/bloodkill-ci
       - name: Verify live TUI cancellation
         run: |

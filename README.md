@@ -116,6 +116,11 @@ Unreadable directories are skipped and counted in the scan error total.
 
 ## Design notes
 
+BloodKill is split by responsibility across `config.blood`, `scanner.blood`,
+`tui.blood`, and `cleanup.blood`; `main.blood` owns the entry point and tests.
+These files share the `bloodkill` namespace and use Blood's native package
+visibility, so the split adds no imports or runtime dependencies.
+
 The implementation uses Blood's verified std.sys.Fs.list and
 std.sys.Fs.lstat APIs. Low-level getdents64/statx bindings and a native TUI
 are not assumed until their Blood FFI and terminal APIs are validated.

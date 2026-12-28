@@ -8,7 +8,7 @@ check:
 	$(BLOOD) check
 
 lint:
-	$(BLOOD) lint
+	$(BLOOD) lint main.blood config.blood scanner.blood tui.blood cleanup.blood
 
 test:
 	$(BLOOD) test --engine vm
