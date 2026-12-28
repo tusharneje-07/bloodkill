@@ -40,7 +40,7 @@ expect_error(("--threads", "0"), "--threads requires a positive integer")
 expect_error(("--threads", "many"), "--threads requires a positive integer")
 
 with tempfile.TemporaryDirectory(prefix="bloodkill-cli-") as tmp:
-    root = Path(tmp) / "项目 with spaces"
+    root = Path(tmp) / '项目 with spaces\n"quoted"\\folder'
     target = root / "node_modules" / "fixture"
     target.mkdir(parents=True)
     (target / "payload").write_bytes(b"cli integration")
@@ -69,4 +69,4 @@ if hasattr(os, "geteuid") and os.geteuid() != 0:
         assert report["errors"] > 0, report
         assert report["matches"] == [], report
 
-print("ok: CLI validation, help/version, and JSON scan")
+print("ok: CLI validation, help/version, and JSON escaping for Unicode/control paths")

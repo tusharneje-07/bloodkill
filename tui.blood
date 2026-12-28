@@ -24,21 +24,14 @@ fn human_size(size: u64) -> str {
     "${size / (1024 * 1024 * 1024)} GB"
 }
 
-fn json_escape(value: str) -> str {
-    value.replace("\\", "\\\\").replace("\"", "\\\"")
-}
-
 fn output(state: ScanState, config: Config) needs { std.sys.Stdio } fails { std.sys.IoError } {
     if config.json {
-        let out = "{\"directories_scanned\":${state.directories},\"errors\":${state.errors},\"matches\":["
-        let first = true
+        let matches = Vec.new<JsonMatch>()
         for item in state.matches {
-            if !first { out.push(",") }
-            first = false
-            out.push("{\"name\":\"${json_escape(item.name)}\",\"path\":\"${json_escape(item.path)}\",\"size\":${item.size},\"files\":${item.files}}")
+            matches.push(JsonMatch { name: item.name.clone(), path: item.path.clone(), size: item.size, files: item.files })
         }
-        out.push("]}\n")
-        std.sys.Stdio.write_out(out)?
+        let report = JsonReport { directories_scanned: state.directories, errors: state.errors, matches }
+        std.sys.Stdio.write_out("${std.json.encode(report)}\n")?
         return
     }
     std.sys.Stdio.write_out("BLOODKILL\nDirectories scanned: ${state.directories}  Matches: ${state.matches.len()}  Errors: ${state.errors}\n\nTYPE\tSIZE\tPATH\n")?

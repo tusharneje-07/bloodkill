@@ -28,6 +28,21 @@ struct Match {
     inode_hi: u64
 }
 
+@derive(std.Json)
+struct JsonMatch {
+    name: str
+    path: str
+    size: u64
+    files: u64
+}
+
+@derive(std.Json)
+struct JsonReport {
+    directories_scanned: u64
+    errors: u64
+    matches: Vec<JsonMatch>
+}
+
 struct ScanState {
     matches: Vec<Match>
     seen: Set<str>
