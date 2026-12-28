@@ -135,6 +135,32 @@ available, and always includes BloodKill. It reports each tool version, wall
 samples, CPU time, peak RSS, and byte-total validation. Add external tool
 install directories to `PATH` before running it.
 
+### Real projects tree
+
+Three discovery-only and three full-size scans were run on the real local
+Projects tree on 2026-12-28. The exact root path is intentionally omitted from
+this public report. It was on the same NVMe SSD and NTFS3 volume listed above.
+BloodKill visited 37,047 directories and found 1,869 dependency directories.
+No kernel cache drop was performed: the first sample is the initial run and
+the next two are warm-cache repeats. These timings include process startup.
+
+| Mode | First run | Warm-run median | Median user CPU | Median system CPU | Median peak RSS |
+|---|---:|---:|---:|---:|---:|
+| Discovery only | 835.32 ms | 72.96 ms | 0.03 s | 0.10 s | 4,452 KiB |
+| Discovery + size | 3,100.07 ms | 251.08 ms | 0.13 s | 0.79 s | 12,896 KiB |
+
+Raw samples, milliseconds:
+
+- Discovery only: 835.32, 72.72, 73.19
+- Discovery + size: 3,100.07, 250.25, 251.91
+
+Reproduce on a safe, read-only target directory with:
+
+```sh
+python3 scripts/bench.py /path/to/Projects -n 3 --bin .tmp/bloodkill --mode discovery
+python3 scripts/bench.py /path/to/Projects -n 3 --bin .tmp/bloodkill
+```
+
 Reproduce the resource measurements after rebuilding the release executable:
 
 ```sh
