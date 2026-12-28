@@ -27,7 +27,7 @@ def expect_error(argv, message):
 result = run("--help")
 assert result.returncode == 0 and "Usage: bloodkill" in result.stdout
 result = run("--version")
-assert result.returncode == 0 and result.stdout.strip() == "bloodkill 0.1.1"
+assert result.returncode == 0 and result.stdout.strip() == "bloodkill 0.1.2"
 
 expect_error(("--unknown-option",), "unknown option")
 expect_error(("--path",), "--path requires a directory")
