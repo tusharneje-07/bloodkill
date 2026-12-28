@@ -24,10 +24,10 @@ The current implementation includes:
 - reproducible local discovery comparisons against fd and npkill.
 
 The measurements in BENCHMARKS.md are limited to the workloads and tools
-available on the recorded host. Full resource telemetry, cold-cache runs,
-disk-class comparisons, and equivalent size-inclusive comparisons against the
-other disk-usage tools remain open benchmark work; BloodKill makes no general
-speed ranking claim.
+available on the recorded host. Equivalent resource measurements for the
+other tools, cold-cache runs, disk-class comparisons, and size-inclusive
+comparisons against the disk-usage tools remain open benchmark work; BloodKill
+makes no general speed ranking claim.
 
 ## Build
 

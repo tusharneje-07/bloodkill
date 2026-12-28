@@ -43,5 +43,7 @@ jobs:
           python3 scripts/bench_tui.py "$RUNNER_TEMP/bloodkill-tui-fixture" -n 1 --bin /tmp/bloodkill-ci --quit-after-first
       - name: Verify CLI validation and JSON output
         run: python3 scripts/test_cli.py --bin /tmp/bloodkill-ci
+      - name: Verify benchmark resource capture
+        run: python3 scripts/bench.py "$RUNNER_TEMP/bloodkill-tui-fixture" -n 1 --bin /tmp/bloodkill-ci --mode discovery
       - name: Verify binary
         run: bloodkill --version

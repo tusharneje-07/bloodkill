@@ -65,6 +65,33 @@ therefore omitted because the reported quantities are not equivalent.
 - fd: 0.019157, 0.018609, 0.018164, 0.016615, 0.019197, 0.016783, 0.020766
 - npkill 1.0.0: 0.202633, 0.195749, 0.194414, 0.201498, 0.194479, 0.189433, 0.198420
 
+### BloodKill resource telemetry
+
+On 2026-12-28, the deep fixture (21,889 traversed directories, 64 matches)
+was measured with three warm-cache runs of `scripts/bench.py` and GNU
+`/usr/bin/time`. This records process wall time, user/system CPU time, and peak
+RSS for BloodKill. Derived throughput is the directory count divided by the
+median process wall time.
+
+| Mode | Median wall | Median user CPU | Median system CPU | Median peak RSS | Median aggregate CPU | Directories/second |
+|---|---:|---:|---:|---:|---:|---:|
+| Discovery only | 15.66 ms | 0.04 s | 0.18 s | 3,044 KiB | 1,318% | 1.40 million |
+| Discovery + size | 17.81 ms | 0.03 s | 0.18 s | 3,044 KiB | 1,178% | 1.23 million |
+
+Aggregate CPU can exceed 100% because the scan uses multiple workers. GNU
+`time` reports CPU time in hundredths of a second, so these short-run CPU and
+utilization values are coarse. The wall-time values include process startup
+and the `time` wrapper; they are a separate three-run sample from the
+seven-run discovery comparison above.
+
+Reproduce the resource measurements after rebuilding the release executable:
+
+```sh
+blood build --release -o .tmp/bloodkill
+python3 scripts/bench.py .tmp/bench-deep -n 3 --bin .tmp/bloodkill --mode discovery
+python3 scripts/bench.py .tmp/bench-deep -n 3 --bin .tmp/bloodkill
+```
+
 ### Raw samples
 
 Small fixture, seconds:
