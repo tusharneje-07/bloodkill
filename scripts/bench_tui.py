@@ -7,6 +7,7 @@ import os
 import pty
 import re
 import select
+import signal
 import statistics
 import struct
 import subprocess
@@ -20,6 +21,10 @@ parser.add_argument("-n", "--runs", type=int, default=5)
 parser.add_argument("--timeout", type=float, default=60.0)
 parser.add_argument("--cols", type=int, default=140)
 parser.add_argument("--rows", type=int, default=40)
+parser.add_argument("--resize-after-first", action="store_true",
+                    help="resize the PTY after its first visible match")
+parser.add_argument("--resize-cols", type=int, default=100)
+parser.add_argument("--resize-rows", type=int, default=24)
 parser.add_argument("--quit-after-first", action="store_true",
                     help="send q after the first visible match to verify cancellation")
 args = parser.parse_args()
@@ -29,6 +34,8 @@ if args.timeout <= 0:
     parser.error("--timeout must be positive")
 if args.cols < 40 or args.rows < 12:
     parser.error("terminal must be at least 40 columns by 12 rows")
+if args.resize_cols < 40 or args.resize_rows < 12:
+    parser.error("resized terminal must be at least 40 columns by 12 rows")
 
 exe = os.path.abspath(args.bin)
 root = os.path.abspath(args.path)
@@ -49,6 +56,7 @@ for _ in range(args.runs):
     data = bytearray()
     first_result = None
     completed = None
+    resized = False
     deadline = started + args.timeout
     try:
         while (first_result is None or (not args.quit_after_first and completed is None)) and time.perf_counter() < deadline:
@@ -61,6 +69,11 @@ for _ in range(args.runs):
             now = time.perf_counter()
             if first_result is None and re.search(rb"/project-[0-9]+/node_modules", data):
                 first_result = now - started
+                if args.resize_after_first:
+                    fcntl.ioctl(master, termios.TIOCSWINSZ,
+                                struct.pack("HHHH", args.resize_rows, args.resize_cols, 0, 0))
+                    os.kill(process.pid, signal.SIGWINCH)
+                    resized = True
                 if args.quit_after_first:
                     if b"COMPLETE" in data:
                         raise RuntimeError("fixture completed before cancellation could be tested")
@@ -99,6 +112,10 @@ print(json.dumps({
     "runs": args.runs,
     "quit_after_first": args.quit_after_first,
     "terminal": {"columns": args.cols, "rows": args.rows},
+    "resized": resized,
+    "resized_terminal": (
+        {"columns": args.resize_cols, "rows": args.resize_rows} if resized else None
+    ),
     "first_visible_result_seconds": first_samples,
     "first_visible_result_median_seconds": statistics.median(first_samples),
     "scan_complete_seconds": complete_samples,
