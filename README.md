@@ -84,8 +84,11 @@ On a host with Clang 16+, run a scan with:
 The default mode opens the TUI. `--json` selects non-interactive JSON output;
 use `--no-tui` for a human-readable report. Paths in result records are
 resolved absolute paths, with control characters escaped by Blood's JSON
-encoder. In the
-TUI, use arrows or j/k to navigate, space to select, d to request deletion,
+encoder. Each JSON match includes `size_status`: `complete`, `partial`, or
+`skipped` for `--discovery-only`.
+In the TUI, newly discovered rows show `sizing…` until their size walk ends,
+so an in-progress row is not presented as an empty directory. Use arrows or
+j/k to navigate, space to select, d to request deletion,
 `s` to cycle size/path/type sorting, `/` to filter by path/name, and y/n to
 confirm or cancel. --dry-run runs the same confirmation flow but
 does not modify the filesystem.

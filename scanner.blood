@@ -95,11 +95,12 @@ fn scan(path: str, move state: ScanState, config: Config) -> ScanState needs { s
         if config.names.contains(entry.name) {
             let .Some(meta) = stat_or_none(child) else { state.errors += 1; continue }
             if meta.kind != .Dir { state.errors += 1; continue }
-            if config.discovery_only { state.matches.push(Match { name: entry.name.clone(), path: child, size: 0, files: 0, age_days: age_days(meta), dev: meta.dev, inode: meta.inode, inode_hi: meta.inode_hi }) }
+            if config.discovery_only { state.matches.push(Match { name: entry.name.clone(), path: child, size: 0, files: 0, age_days: age_days(meta), dev: meta.dev, inode: meta.inode, inode_hi: meta.inode_hi, size_status: .Omitted }) }
             else {
                 let measured = size_dir(child, move state, config.one_file_system, config.root_device)
+                let partial = measured.2.errors > 0
                 state = measured.2
-                state.matches.push(Match { name: entry.name.clone(), path: child, size: measured.0, files: measured.1, age_days: age_days(meta), dev: meta.dev, inode: meta.inode, inode_hi: meta.inode_hi })
+                state.matches.push(Match { name: entry.name.clone(), path: child, size: measured.0, files: measured.1, age_days: age_days(meta), dev: meta.dev, inode: meta.inode, inode_hi: meta.inode_hi, size_status: if partial { .Partial } else { .Complete } })
             }
             continue
         }
@@ -110,7 +111,7 @@ fn scan(path: str, move state: ScanState, config: Config) -> ScanState needs { s
 
 fn measure_match(item: Match, one_file_system: bool, root_device: u64) -> (Match, u64) needs { std.sys.Fs, std.tasks.Tasks } {
     let measured = size_dir(item.path, ScanState { matches: Vec.new<Match>(), seen: Set.new<str>(), directories: 0, errors: 0 }, one_file_system, root_device)
-    (Match { name: item.name.clone(), path: item.path.clone(), size: measured.0, files: measured.1, age_days: item.age_days, dev: item.dev, inode: item.inode, inode_hi: item.inode_hi }, measured.2.errors)
+    (Match { name: item.name.clone(), path: item.path.clone(), size: measured.0, files: measured.1, age_days: item.age_days, dev: item.dev, inode: item.inode, inode_hi: item.inode_hi, size_status: if measured.2.errors > 0 { .Partial } else { .Complete } }, measured.2.errors)
 }
 
 fn measure_and_publish(item: Match, move sink: std.sync.Sink<TuiMsg>, one_file_system: bool, root_device: u64) -> (Match, u64) needs { std.sys.Fs, std.tasks.Tasks } {
@@ -156,7 +157,7 @@ fn scan_parallel(path: str, mut config: Config) -> ScanState needs { std.sys.Fs,
         if config.names.contains(entry.name) {
             let .Some(meta) = stat_or_none(child) else { found.errors += 1; continue }
             if meta.kind != .Dir { found.errors += 1; continue }
-            found.matches.push(Match { name: entry.name.clone(), path: child, size: 0, files: 0, age_days: age_days(meta), dev: meta.dev, inode: meta.inode, inode_hi: meta.inode_hi })
+            found.matches.push(Match { name: entry.name.clone(), path: child, size: 0, files: 0, age_days: age_days(meta), dev: meta.dev, inode: meta.inode, inode_hi: meta.inode_hi, size_status: .Omitted })
         } else { roots.push(child) }
     }
     let parts = if roots.is_empty() { Vec.new<ScanState>() }
@@ -201,7 +202,7 @@ fn scan_live(path: str, move state: ScanState, config: Config, move sink: std.sy
         if config.names.contains(entry.name) {
             let .Some(meta) = stat_or_none(child) else { state.errors += 1; continue }
             if meta.kind != .Dir { state.errors += 1; continue }
-            let item = Match { name: entry.name.clone(), path: child, size: 0, files: 0, age_days: age_days(meta), dev: meta.dev, inode: meta.inode, inode_hi: meta.inode_hi }
+            let item = Match { name: entry.name.clone(), path: child, size: 0, files: 0, age_days: age_days(meta), dev: meta.dev, inode: meta.inode, inode_hi: meta.inode_hi, size_status: if config.discovery_only { .Omitted } else { .Pending } }
             state.matches.push(item.clone())
             let publish = sink.share()
             let _ = std.sync.Sink.send(publish, TuiMsg.Subtree([item], 0, 0))
@@ -230,8 +231,8 @@ fn scan_live_parallel(path: str, config: Config, move sink: std.sync.Sink<TuiMsg
         if config.names.contains(entry.name) {
             let .Some(meta) = stat_or_none(child) else { state.errors += 1; continue }
             if meta.kind != .Dir { state.errors += 1; continue }
-            let item = Match { name: entry.name.clone(), path: child, size: 0, files: 0, age_days: age_days(meta), dev: meta.dev, inode: meta.inode, inode_hi: meta.inode_hi }
-            state.matches.push(Match { name: item.name.clone(), path: item.path.clone(), size: item.size, files: item.files, age_days: item.age_days, dev: item.dev, inode: item.inode, inode_hi: item.inode_hi })
+            let item = Match { name: entry.name.clone(), path: child, size: 0, files: 0, age_days: age_days(meta), dev: meta.dev, inode: meta.inode, inode_hi: meta.inode_hi, size_status: if config.discovery_only { .Omitted } else { .Pending } }
+            state.matches.push(Match { name: item.name.clone(), path: item.path.clone(), size: item.size, files: item.files, age_days: item.age_days, dev: item.dev, inode: item.inode, inode_hi: item.inode_hi, size_status: item.size_status })
         } else { roots.push(child) }
     }
     let root_sink = sink.share()

@@ -16,6 +16,9 @@ struct Config {
     discovery_only: bool
     threads: u64
 }
+@derive(Copy, Show)
+enum SizeStatus { Pending, Complete, Partial, Omitted }
+
 @derive(Show)
 struct Match {
     name: str
@@ -26,6 +29,7 @@ struct Match {
     dev: u64
     inode: u64
     inode_hi: u64
+    size_status: SizeStatus = .Complete
 }
 
 @derive(std.Json)
@@ -34,6 +38,7 @@ struct JsonMatch {
     path: str
     size: u64
     files: u64
+    size_status: str
 }
 
 @derive(std.Json)

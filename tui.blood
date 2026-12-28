@@ -1,5 +1,23 @@
 namespace bloodkill
 
+fn size_status_text(status: SizeStatus) -> str {
+    match status {
+        .Pending => "sizing…",
+        .Complete => "complete",
+        .Partial => "partial",
+        .Omitted => "skipped",
+    }
+}
+
+fn display_size(item: Match) -> str {
+    match item.size_status {
+        .Pending => "sizing…",
+        .Partial => "~${human_size(item.size)}",
+        .Omitted => "not measured",
+        .Complete => human_size(item.size),
+    }
+}
+
 fn sort_matches(mut matches: Vec<Match>, sort: str) {
     if sort == "path" { matches.sort_by { a, b => a.path.cmp(b.path) } }
     else if sort == "type" { matches.sort_by { a, b => a.name.cmp(b.name) } }
@@ -28,7 +46,7 @@ fn output(state: ScanState, config: Config) needs { std.sys.Stdio } fails { std.
     if config.json {
         let matches = Vec.new<JsonMatch>()
         for item in state.matches {
-            matches.push(JsonMatch { name: item.name.clone(), path: item.path.clone(), size: item.size, files: item.files })
+            matches.push(JsonMatch { name: item.name.clone(), path: item.path.clone(), size: item.size, files: item.files, size_status: size_status_text(item.size_status) })
         }
         let report = JsonReport { directories_scanned: state.directories, errors: state.errors, matches }
         std.sys.Stdio.write_out("${std.json.encode(report)}\n")?
@@ -36,7 +54,7 @@ fn output(state: ScanState, config: Config) needs { std.sys.Stdio } fails { std.
     }
     std.sys.Stdio.write_out("BLOODKILL\nDirectories scanned: ${state.directories}  Matches: ${state.matches.len()}  Errors: ${state.errors}\n\nTYPE\tSIZE\tPATH\n")?
     for item in state.matches {
-        std.sys.Stdio.write_out("${item.name}\t${human_size(item.size)}\t${item.path}\n")?
+        std.sys.Stdio.write_out("${item.name}\t${display_size(item)}\t${item.path}\n")?
     }
 }
 
@@ -134,9 +152,18 @@ fn tui_draw(mut app: TuiState, mut view: tui.View<TuiMsg>) {
     let venv_bytes: u64 = 0
     let dot_venv_bytes: u64 = 0
     let total_files: u64 = 0
+    let pending_sizes: u64 = 0
+    let partial_sizes: u64 = 0
+    let omitted_sizes: u64 = 0
     for item in app.matches {
         total += item.size
         total_files += item.files
+        match item.size_status {
+            .Pending => pending_sizes += 1,
+            .Partial => partial_sizes += 1,
+            .Omitted => omitted_sizes += 1,
+            .Complete => (),
+        }
         if item.name == "node_modules" { node_bytes += item.size }
         else if item.name == "venv" { venv_bytes += item.size }
         else if item.name == ".venv" { dot_venv_bytes += item.size }
@@ -174,7 +201,10 @@ fn tui_draw(mut app: TuiState, mut view: tui.View<TuiMsg>) {
     frame.buffer.write(total_inner.row(0), "${human_size(total)}", batatui.Style { fg: blood_cream(), add: batatui.BOLD })
     frame.buffer.write(total_inner.row(1), "${app.matches.len()} directories · ${total_files} files", batatui.Style { fg: blood_muted() })
     frame.buffer.write(total_inner.row(2), "${app.directories_scanned} dirs visited", batatui.Style { fg: blood_muted() })
-    if app.errors > 0 { frame.buffer.write(total_inner.row(3), "${app.errors} unreadable paths", batatui.Style { fg: blood_peach() }) }
+    if pending_sizes > 0 { frame.buffer.write(total_inner.row(3), "${pending_sizes} sizes in progress", batatui.Style { fg: blood_coral() }) }
+    else if omitted_sizes > 0 { frame.buffer.write(total_inner.row(3), "${omitted_sizes} sizes not measured", batatui.Style { fg: blood_peach() }) }
+    else if partial_sizes > 0 { frame.buffer.write(total_inner.row(3), "${partial_sizes} partial size totals", batatui.Style { fg: blood_peach() }) }
+    else if app.errors > 0 { frame.buffer.write(total_inner.row(3), "${app.errors} unreadable paths", batatui.Style { fg: blood_peach() }) }
     else { frame.buffer.write(total_inner.row(3), "No scan errors", batatui.Style { fg: blood_peach() }) }
 
     let type_block = batatui.Block {
@@ -220,7 +250,7 @@ fn tui_draw(mut app: TuiState, mut view: tui.View<TuiMsg>) {
     let rows: Vec<batatui.Row> = []
     for ix in visible {
         let item = app.matches[ix]
-        let item_row = batatui.row([item.path.clone(), "${item.age_days}d", human_size(item.size)])
+        let item_row = batatui.row([item.path.clone(), "${item.age_days}d", display_size(item)])
         if app.selected.contains(item.path.clone()) { item_row.style = batatui.Style { fg: blood_cream(), bg: blood_garnet() } }
         rows.push(move item_row)
     }

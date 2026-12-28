@@ -89,6 +89,12 @@ with tempfile.TemporaryDirectory(prefix="bloodkill-cli-") as tmp:
     assert match["name"] == "node_modules", match
     assert match["path"] == str(root / "node_modules"), match
     assert match["size"] == len(b"cli integration"), match
+    assert match["size_status"] == "complete", match
+
+    result = run("--path", str(root), "--discovery-only", "--json")
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    discovery = json.loads(result.stdout)
+    assert discovery["matches"][0]["size_status"] == "skipped", discovery
 
 if hasattr(os, "geteuid") and os.geteuid() != 0:
     with tempfile.TemporaryDirectory(prefix="bloodkill-permission-") as tmp:
