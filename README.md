@@ -90,7 +90,10 @@ The default mode opens the TUI. `--json` selects non-interactive JSON output;
 use `--no-tui` for a human-readable report. Paths in result records are
 resolved absolute paths, with control characters escaped by Blood's JSON
 encoder. Each JSON match includes `size_status`: `complete`, `partial`, or
-`skipped` for `--discovery-only`.
+`skipped` for `--discovery-only`, and `deletion_status`, which is `not-attempted`
+until an explicit cleanup, `deleted` after removal, `would-delete` in dry-run,
+or `failed` when validation or removal fails. Cleanup progress shows these
+per-directory outcomes in the TUI summary.
 In the TUI, newly discovered rows show `sizing…` until their size walk ends,
 so an in-progress row is not presented as an empty directory. Use arrows or
 j/k to navigate, space to select, d to request deletion,

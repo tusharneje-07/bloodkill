@@ -145,21 +145,32 @@ test "size result labels distinguish partial and unmeasured totals" {
     assert size_status_text(.Omitted) == "skipped"
 }
 
+test "deletion status labels distinguish unattempted, completed, previewed, and failed" {
+    assert deletion_status_text(.NotAttempted) == "not-attempted"
+    assert deletion_status_text(.Deleted) == "deleted"
+    assert deletion_status_text(.WouldDelete) == "would-delete"
+    assert deletion_status_text(.Failed) == "failed"
+}
+
 test "cleanup TUI tracks each selected directory and keeps its final report" {
     let state = CleanupState {
         completed: 0,
         total: 2,
         current_path: "",
         report: DeleteReport { deleted: 0, would_delete: 0, apparent_bytes: 0, errors: 0 },
+        matches: Vec.new<Match>(),
         finished: false,
         dry_run: false,
         frame: 0,
     }
     let progress = DeleteReport { deleted: 1, would_delete: 0, apparent_bytes: 4096, errors: 0 }
-    let _ = cleanup_on(mut state, TuiMsg.CleanupProgress(1, 2, "/project/a/node_modules", progress))
+    let item = Match { name: "node_modules", path: "/project/a/node_modules", size: 4096, files: 1, age_days: 0, dev: 1, inode: 2, inode_hi: 0, deletion_status: .Deleted }
+    let _ = cleanup_on(mut state, TuiMsg.CleanupProgress(1, 2, item, progress))
     assert state.completed == 1
     assert state.current_path == "/project/a/node_modules"
     assert state.report.apparent_bytes == 4096
+    assert state.matches.len() == 1
+    assert state.matches[0].deletion_status is .Deleted
     let finished = DeleteReport { deleted: 2, would_delete: 0, apparent_bytes: 8192, errors: 1 }
     let _ = cleanup_on(mut state, TuiMsg.CleanupFinished(finished))
     assert state.finished
@@ -406,11 +417,20 @@ test "dry-run preserves selected directories and confirmed deletion removes sele
         defer { std.sync.Sink.release(move dry_sink); std.sync.Channel.release(move dry_channel) }
         let dry_report = delete_confirmed(dry_app, true, dry_sink.share())
         let progress_events: u64 = 0
+        let would_delete_events: u64 = 0
+        let failed_events: u64 = 0
         let finished_event = false
         loop {
             match dry_channel.try_recv() {
                 .Ok(message) => match move message {
-                    TuiMsg.CleanupProgress(_, _, _, _) => progress_events += 1,
+                    TuiMsg.CleanupProgress(_, _, item, _) => {
+                        progress_events += 1
+                        match item.deletion_status {
+                            .WouldDelete => would_delete_events += 1,
+                            .Failed => failed_events += 1,
+                            _ => assert false,
+                        }
+                    },
                     TuiMsg.CleanupFinished(report) => finished_event = report.would_delete == 2,
                     _ => (),
                 },
@@ -418,6 +438,8 @@ test "dry-run preserves selected directories and confirmed deletion removes sele
             }
         }
         assert progress_events == 3
+        assert would_delete_events == 2
+        assert failed_events == 1
         assert finished_event
         assert dry_report.would_delete == 2
         assert dry_report.apparent_bytes == 10
@@ -438,7 +460,24 @@ test "dry-run preserves selected directories and confirmed deletion removes sele
         let sink = channel.sink()
         defer { std.sync.Sink.release(move sink); std.sync.Channel.release(move channel) }
         let report = delete_confirmed(app, false, sink.share())
+        let deleted_events: u64 = 0
+        let failed_delete_events: u64 = 0
+        loop {
+            match channel.try_recv() {
+                .Ok(message) => match move message {
+                    TuiMsg.CleanupProgress(_, _, item, _) => match item.deletion_status {
+                        .Deleted => deleted_events += 1,
+                        .Failed => failed_delete_events += 1,
+                        _ => assert false,
+                    },
+                    _ => (),
+                },
+                .Err(_) => break,
+            }
+        }
         assert report.deleted == 2
+        assert deleted_events == 2
+        assert failed_delete_events == 1
         assert report.apparent_bytes == 10
         assert report.errors == 1
         assert !std.sys.Fs.exists("/fixture/project/node_modules")?

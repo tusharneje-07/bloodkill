@@ -21,26 +21,28 @@ fn matches_identity(item: Match, stat: std.sys.Stat) -> bool {
     stat.kind == .Dir && item.dev == stat.dev && item.inode == stat.inode && item.inode_hi == stat.inode_hi
 }
 
-fn delete_one(item: Match, app: TuiState, dry_run: bool) -> DeleteReport needs { std.sys.Fs, std.tasks.Tasks } {
+fn delete_one(item: Match, app: TuiState, dry_run: bool) -> (DeleteReport, DeletionStatus) needs { std.sys.Fs, std.tasks.Tasks } {
     let report = DeleteReport { deleted: 0, would_delete: 0, apparent_bytes: 0, errors: 0 }
-    if protected_delete(item.path, item.name) { report.errors += 1; return report }
-    let before = try { std.sys.Fs.lstat(item.path)? } catch { std.sys.IoError { .. } => { report.errors += 1; return report } }
-    if before.kind != .Dir || !matches_identity(item, before) { report.errors += 1; return report }
-    let check = try { std.sys.Fs.lstat(item.path)? } catch { std.sys.IoError { .. } => { report.errors += 1; return report } }
-    if !same_identity(before, check) { report.errors += 1; return report }
+    if protected_delete(item.path, item.name) { report.errors += 1; return (report, .Failed) }
+    let before = try { std.sys.Fs.lstat(item.path)? } catch { std.sys.IoError { .. } => { report.errors += 1; return (report, .Failed) } }
+    if before.kind != .Dir || !matches_identity(item, before) { report.errors += 1; return (report, .Failed) }
+    let check = try { std.sys.Fs.lstat(item.path)? } catch { std.sys.IoError { .. } => { report.errors += 1; return (report, .Failed) } }
+    if !same_identity(before, check) { report.errors += 1; return (report, .Failed) }
     let measured = size_dir(item.path, ScanState { matches: Vec.new<Match>(), seen: Set.new<str>(), directories: 0, errors: 0 }, app.one_file_system, app.root_device)
     report.errors += measured.2.errors
     if dry_run {
         report.would_delete += 1
         report.apparent_bytes += measured.0
+        return (report, .WouldDelete)
     } else {
         let removed = try { std.sys.Fs.remove_tree(item.path)?; true } catch { std.sys.IoError { .. } => false }
         if removed {
             report.deleted += 1
             report.apparent_bytes += measured.0
+            return (report, .Deleted)
         } else { report.errors += 1 }
     }
-    report
+    (report, .Failed)
 }
 
 fn delete_confirmed(app: TuiState, dry_run: bool, move sink: std.sync.Sink<TuiMsg>) -> DeleteReport needs { std.sys.Fs, std.tasks.Tasks } {
@@ -50,14 +52,15 @@ fn delete_confirmed(app: TuiState, dry_run: bool, move sink: std.sync.Sink<TuiMs
     let completed: u64 = 0
     for item in app.matches {
         if !app.selected.contains(item.path.clone()) { continue }
-        let one = delete_one(item, app, dry_run)
+        let (one, status) = delete_one(item, app, dry_run)
         report.deleted += one.deleted
         report.would_delete += one.would_delete
         report.apparent_bytes += one.apparent_bytes
         report.errors += one.errors
         completed += 1
         let progress = sink.share()
-        let _ = std.sync.Sink.send(progress, TuiMsg.CleanupProgress(completed, total, item.path.clone(), report))
+        let updated = Match { name: item.name.clone(), path: item.path.clone(), size: item.size, files: item.files, age_days: item.age_days, dev: item.dev, inode: item.inode, inode_hi: item.inode_hi, size_status: item.size_status, deletion_status: status }
+        let _ = std.sync.Sink.send(progress, TuiMsg.CleanupProgress(completed, total, updated, report))
         std.sync.Sink.release(move progress)
     }
     let finish = sink.share()

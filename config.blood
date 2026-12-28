@@ -18,6 +18,8 @@ struct Config {
 }
 @derive(Copy, Show)
 enum SizeStatus { Pending, Complete, Partial, Omitted }
+@derive(Copy, Show)
+enum DeletionStatus { NotAttempted, Deleted, WouldDelete, Failed }
 
 @derive(Show)
 struct Match {
@@ -30,6 +32,7 @@ struct Match {
     inode: u64
     inode_hi: u64
     size_status: SizeStatus = .Complete
+    deletion_status: DeletionStatus = .NotAttempted
 }
 
 @derive(std.Json)
@@ -39,6 +42,7 @@ struct JsonMatch {
     size: u64
     files: u64
     size_status: str
+    deletion_status: str
 }
 
 @derive(std.Json)
@@ -71,7 +75,7 @@ enum TuiMsg {
     Subtree(Vec<Match>, u64, u64),
     SizedBatch(Vec<Match>, u64),
     Finished(u64, u64, u64),
-    CleanupProgress(u64, u64, str, DeleteReport),
+    CleanupProgress(u64, u64, Match, DeleteReport),
     CleanupFinished(DeleteReport),
     Elapsed(u64),
 }
@@ -101,6 +105,7 @@ struct CleanupState {
     completed: u64
     total: u64
     current_path: str
+    matches: Vec<Match>
     report: DeleteReport
     finished: bool
     dry_run: bool

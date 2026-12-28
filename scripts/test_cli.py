@@ -90,6 +90,7 @@ with tempfile.TemporaryDirectory(prefix="bloodkill-cli-") as tmp:
     assert match["path"] == str(root / "node_modules"), match
     assert match["size"] == len(b"cli integration"), match
     assert match["size_status"] == "complete", match
+    assert match["deletion_status"] == "not-attempted", match
 
     result = run("--path", str(root), "--discovery-only", "--json")
     assert result.returncode == 0, (result.stdout, result.stderr)
