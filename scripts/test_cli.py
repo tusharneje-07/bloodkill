@@ -14,8 +14,8 @@ args = parser.parse_args()
 binary = str(Path(args.bin).resolve())
 
 
-def run(*argv):
-    return subprocess.run([binary, *argv], capture_output=True, text=True)
+def run(*argv, env=None):
+    return subprocess.run([binary, *argv], capture_output=True, text=True, env=env)
 
 
 def expect_error(argv, message):
@@ -38,6 +38,42 @@ expect_error(("--sort", "random"), "--sort must be size, path, or type")
 expect_error(("--threads",), "--threads requires a positive integer")
 expect_error(("--threads", "0"), "--threads requires a positive integer")
 expect_error(("--threads", "many"), "--threads requires a positive integer")
+
+with tempfile.TemporaryDirectory(prefix="bloodkill-cache-") as tmp:
+    home = Path(tmp)
+    cache = home / ".cache" / "bloodkill"
+    cache.mkdir(parents=True)
+    (cache / "scan.json").write_text("temporary scan cache")
+    adjacent_cache = home / ".cache" / "bloodkill-extra"
+    adjacent_cache.mkdir()
+    (adjacent_cache / "keep").write_text("not BloodKill cache")
+    other_cache = home / ".cache" / "other-tool"
+    other_cache.mkdir()
+    (other_cache / "keep").write_text("not BloodKill cache")
+    env = os.environ.copy()
+    env["HOME"] = str(home)
+    result = run("--clear-cache", env=env)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert "BloodKill cache cleared" in result.stdout, result.stdout
+    assert not cache.exists(), cache
+    assert (adjacent_cache / "keep").read_text() == "not BloodKill cache"
+    assert (other_cache / "keep").read_text() == "not BloodKill cache"
+
+with tempfile.TemporaryDirectory(prefix="bloodkill-cache-link-") as tmp:
+    home = Path(tmp)
+    external = home / "outside-cache"
+    external.mkdir()
+    marker = external / "keep"
+    marker.write_text("outside the cache path")
+    cache = home / ".cache" / "bloodkill"
+    cache.parent.mkdir(parents=True)
+    cache.symlink_to(external, target_is_directory=True)
+    env = os.environ.copy()
+    env["HOME"] = str(home)
+    result = run("--clear-cache", env=env)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert not cache.is_symlink(), cache
+    assert marker.read_text() == "outside the cache path"
 
 with tempfile.TemporaryDirectory(prefix="bloodkill-cli-") as tmp:
     root = Path(tmp) / '项目 with spaces\n"quoted"\\folder'
@@ -69,4 +105,4 @@ if hasattr(os, "geteuid") and os.geteuid() != 0:
         assert report["errors"] > 0, report
         assert report["matches"] == [], report
 
-print("ok: CLI validation, help/version, and JSON escaping for Unicode/control paths")
+print("ok: CLI validation, cache clearing, and JSON escaping for Unicode/control paths")

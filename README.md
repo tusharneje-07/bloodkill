@@ -79,6 +79,7 @@ On a host with Clang 16+, run a scan with:
     bloodkill --sort size
     bloodkill --json
     bloodkill --dry-run
+    bloodkill --clear-cache
 
 The default mode opens the TUI. `--json` selects non-interactive JSON output;
 use `--no-tui` for a human-readable report. Paths in result records are
@@ -97,6 +98,8 @@ Relative exclude paths are resolved from the current working directory.
 The deletion confirmation lists selected paths and uses up/down to scroll them.
 `--one-file-system` skips directory subtrees on a different device than the
 scan root and applies that boundary during size calculation too.
+`--clear-cache` removes only `$HOME/.cache/bloodkill` and exits without
+starting a scan.
 
 Deletion permits configured match names, refuses system-critical parent paths,
 never follows symlinks during scanning, and checks the target's device/inode
