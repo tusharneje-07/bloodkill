@@ -283,32 +283,35 @@ test "parallel size calculation preserves matches and exact per-directory sizes"
     }
 }
 
-test "live parallel discovery streams complete match state" {
+test "size worker limit honors the task pool and clamps oversized requests" {
+    assert worker_limit(0, 8) == 8
+    assert worker_limit(3, 8) == 3
+    assert worker_limit(9000, 8) == 8
+    assert worker_limit(9000, 0) == 1
+}
+
+test "live discovery queues sizing and streams pending rows before completed sizes" {
     provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
-        std.sys.Fs.make_dir_all("/fixture/one/node_modules/pkg")?
-        std.sys.Fs.make_dir_all("/fixture/two/venv")?
-        std.sys.Fs.make_dir_all("/fixture/three/.venv")?
-        let channel = std.sync.Channel.new<TuiMsg>(16u64)
+        for i in 0..80 { std.sys.Fs.make_dir_all("/fixture/project-${i}/node_modules/pkg")? }
+        let channel = std.sync.Channel.new<TuiMsg>(256u64)
         let sink = channel.sink()
         let config = defaults()
         config.threads = 1
         let state = scan_live_parallel("/fixture", config, sink.share())
-        assert state.matches.len() == 3
-        assert state.directories == 4
+        assert state.matches.len() == 80
+        assert state.directories == 81
         for item in state.matches { assert item.size_status is .Complete }
         let streamed: u64 = 0
         let size_events: u64 = 0
-        let size_seen = false
-        let discovery_after_size = false
+        let pending_rows: u64 = 0
         loop {
             match channel.try_recv() {
                 .Ok(message) => match move message {
                     TuiMsg.Subtree(items, _, _) => {
-                        if !items.is_empty() && size_seen { discovery_after_size = true }
+                        for item in items { assert item.size_status is .Pending; pending_rows += 1 }
                         streamed += items.len()
                     },
                     TuiMsg.SizedBatch(items, _) => {
-                        if !items.is_empty() { size_seen = true }
                         size_events += items.len()
                     },
                     _ => (),
@@ -316,11 +319,34 @@ test "live parallel discovery streams complete match state" {
                 .Err(_) => break,
             }
         }
-        assert streamed == 3
-        assert size_events == 3
-        assert discovery_after_size
+        assert streamed == 80
+        assert size_events == 80
+        assert pending_rows == 80
         std.sync.Sink.release(move sink)
         std.sync.Channel.release(move channel)
+
+        config.discovery_only = true
+        let discovery_channel = std.sync.Channel.new<TuiMsg>(256u64)
+        let discovery_sink = discovery_channel.sink()
+        let discovery = scan_live_parallel("/fixture", config, discovery_sink.share())
+        assert discovery.matches.len() == 80
+        for item in discovery.matches { assert item.size_status is .Omitted }
+        let omitted_rows: u64 = 0
+        let accidental_sizes: u64 = 0
+        loop {
+            match discovery_channel.try_recv() {
+                .Ok(message) => match move message {
+                    TuiMsg.Subtree(items, _, _) => omitted_rows += items.len(),
+                    TuiMsg.SizedBatch(items, _) => accidental_sizes += items.len(),
+                    _ => (),
+                },
+                .Err(_) => break,
+            }
+        }
+        assert omitted_rows == 80
+        assert accidental_sizes == 0
+        std.sync.Sink.release(move discovery_sink)
+        std.sync.Channel.release(move discovery_channel)
     }
 }
 

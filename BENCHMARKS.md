@@ -242,6 +242,40 @@ CI runs this resize path too.
 - first visible result: 0.004391, 0.003146, 0.002734, 0.003076, 0.002605, 0.002778, 0.003280
 - scan complete: 0.033293, 0.036811, 0.031216, 0.035347, 0.036353, 0.035037, 0.037568
 
+### Live size-worker queue comparison
+
+On 2026-12-28, the published `v0.1.0` executable was compared with a local
+release build using the bounded size-worker queue. Both scanned the same warm
+64-project fixture (64 `node_modules` directories, 8,192 files, and 33,554,432
+apparent bytes) on the same host. Each TUI sample used a 140 by 40 PTY; each
+CLI sample included process startup and JSON output. Both versions returned the
+same 64 matches, file count, byte total, and zero errors.
+
+| Measurement | Published `v0.1.0` | Queued size workers |
+|---|---:|---:|
+| TUI first visible result, median of 5 | 162.11 ms | 163.94 ms |
+| TUI scan complete, median of 5 | 323.75 ms | 333.17 ms |
+| CLI discovery + size, median of 7 | 6.100 ms | 5.715 ms |
+| CLI peak RSS, median of 7 | 3,188 KiB | 3,168 KiB |
+
+Raw TUI first-result samples, seconds:
+
+- Published `v0.1.0`: 0.004028, 0.003415, 0.162106, 0.164227, 0.322306
+- Queued size workers: 0.162624, 0.164233, 0.163593, 0.323060, 0.163941
+
+Raw TUI completion samples, seconds:
+
+- Published `v0.1.0`: 0.014584, 0.009638, 0.323746, 0.328202, 0.645546
+- Queued size workers: 0.484143, 0.483997, 0.322707, 0.333168, 0.324948
+
+These short PTY runs vary by roughly one 160 ms render tick, so the TUI
+completion medians are not precise scanner-only timings. The queued version
+keeps traversal independent from a candidate's size walk; the CLI samples show
+no material total-scan speed change on this shallow fixture. This comparison
+does not establish a general performance ranking. Reproduce with
+`scripts/bench_tui.py` and `scripts/bench.py` against the same fixture and
+release binary.
+
 ### Reproduction
 
 Build the binary and create the small fixture:

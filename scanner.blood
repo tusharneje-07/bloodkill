@@ -114,13 +114,19 @@ fn measure_match(item: Match, one_file_system: bool, root_device: u64) -> (Match
     (Match { name: item.name.clone(), path: item.path.clone(), size: measured.0, files: measured.1, age_days: item.age_days, dev: item.dev, inode: item.inode, inode_hi: item.inode_hi, size_status: if measured.2.errors > 0 { .Partial } else { .Complete } }, measured.2.errors)
 }
 
-fn measure_and_publish(item: Match, move sink: std.sync.Sink<TuiMsg>, one_file_system: bool, root_device: u64) -> (Match, u64) needs { std.sys.Fs, std.tasks.Tasks } {
+fn size_worker(move receiver: std.sync.Receiver<Match>, move sink: std.sync.Sink<TuiMsg>, one_file_system: bool, root_device: u64) -> Vec<(Match, u64)> needs { std.sys.Fs, std.tasks.Tasks } {
+    defer { std.sync.Receiver.release(move receiver) }
     defer { std.sync.Sink.release(move sink) }
-    let measured = measure_match(item, one_file_system, root_device)
-    let publish = sink.share()
-    let _ = std.sync.Sink.send(publish, TuiMsg.SizedBatch([measured.0.clone()], measured.1))
-    std.sync.Sink.release(move publish)
-    measured
+    let results = Vec.new<(Match, u64)>()
+    loop {
+        let item = try { receiver.recv()? } catch { std.sync.ChannelClosed { .. } => break }
+        let measured = measure_match(item, one_file_system, root_device)
+        let publish = sink.share()
+        let _ = std.sync.Sink.send(publish, TuiMsg.SizedBatch([measured.0.clone()], measured.1))
+        std.sync.Sink.release(move publish)
+        results.push(measured)
+    }
+    results
 }
 
 fn merge_measured(move state: ScanState, move results: Vec<(Match, u64)>) -> ScanState {
@@ -139,6 +145,11 @@ fn merge_discovered(move state: ScanState, move parts: Vec<ScanState>) -> ScanSt
         for item in move part.matches { state.matches.push(item) }
     }
     state
+}
+
+fn worker_limit(requested: u64, pool_width: u64) -> u64 {
+    let available = if pool_width == 0 { 1 } else { pool_width }
+    if requested == 0 { available } else { std.num.min(requested, available) }
 }
 
 fn scan_parallel(path: str, mut config: Config) -> ScanState needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
@@ -179,8 +190,9 @@ fn scan_parallel(path: str, mut config: Config) -> ScanState needs { std.sys.Fs,
     found
 }
 
-fn scan_live(path: str, move state: ScanState, config: Config, move sink: std.sync.Sink<TuiMsg>) -> ScanState needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+fn scan_live(path: str, move state: ScanState, config: Config, move sink: std.sync.Sink<TuiMsg>, move size_sink: std.sync.Sink<Match>) -> ScanState needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     defer { std.sync.Sink.release(move sink) }
+    defer { std.sync.Sink.release(move size_sink) }
     if std.tasks.scope_cancelled() || should_skip(path, config.full) { return state }
     let (entries, unreadable) = list_or_empty(path)
     if unreadable { state.errors += 1 }
@@ -208,17 +220,18 @@ fn scan_live(path: str, move state: ScanState, config: Config, move sink: std.sy
             let _ = std.sync.Sink.send(publish, TuiMsg.Subtree([item.clone()], 0, 0))
             std.sync.Sink.release(move publish)
             if !config.discovery_only {
-                let measured = measure_and_publish(item, sink.share(), config.one_file_system, config.root_device)
-                state.errors += measured.1
-                state.matches[state.matches.len() - 1] = measured.0
+                let queue = size_sink.share()
+                let _ = std.sync.Sink.send(queue, item)
+                std.sync.Sink.release(move queue)
             }
-        } else { state = scan_live(child, move state, config, sink.share()) }
+        } else { state = scan_live(child, move state, config, sink.share(), size_sink.share()) }
     }
     state
 }
 
-fn scan_live_parallel(path: str, config: Config, move sink: std.sync.Sink<TuiMsg>) -> ScanState needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+fn scan_live_discovery(path: str, config: Config, move sink: std.sync.Sink<TuiMsg>, move size_sink: std.sync.Sink<Match>) -> ScanState needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     defer { std.sync.Sink.release(move sink) }
+    defer { std.sync.Sink.release(move size_sink) }
     let state = ScanState { matches: Vec.new<Match>(), seen: Set.new<str>(), directories: 0, errors: 0 }
     if std.tasks.scope_cancelled() || should_skip(path, config.full) { return state }
     let (entries, unreadable) = list_or_empty(path)
@@ -246,16 +259,16 @@ fn scan_live_parallel(path: str, config: Config, move sink: std.sync.Sink<TuiMsg
     if !config.discovery_only {
         let i: u64 = 0
         while i < state.matches.len() {
-            let measured = measure_and_publish(state.matches[i].clone(), sink.share(), config.one_file_system, config.root_device)
-            state.errors += measured.1
-            state.matches[i] = measured.0
+            let queue = size_sink.share()
+            let _ = std.sync.Sink.send(queue, state.matches[i].clone())
+            std.sync.Sink.release(move queue)
             i += 1
         }
     }
     let parts = if roots.is_empty() { Vec.new<ScanState>() }
     else if config.threads == 0 {
         std.tasks.par_map_dynamic(roots.view_of(), 1u64, |child| {
-            let part = scan_live(child, ScanState { matches: Vec.new<Match>(), seen: Set.new<str>(), directories: 0, errors: 0 }, config, sink.share())
+            let part = scan_live(child, ScanState { matches: Vec.new<Match>(), seen: Set.new<str>(), directories: 0, errors: 0 }, config, sink.share(), size_sink.share())
             let publish = sink.share()
             let _ = std.sync.Sink.send(publish, TuiMsg.Subtree(Vec.new<Match>(), part.directories % 1024, part.errors))
             std.sync.Sink.release(move publish)
@@ -263,7 +276,7 @@ fn scan_live_parallel(path: str, config: Config, move sink: std.sync.Sink<TuiMsg
         })
     } else {
         std.tasks.for_n_bounded(roots.len(), config.threads, |index| {
-            let part = scan_live(roots[index], ScanState { matches: Vec.new<Match>(), seen: Set.new<str>(), directories: 0, errors: 0 }, config, sink.share())
+            let part = scan_live(roots[index], ScanState { matches: Vec.new<Match>(), seen: Set.new<str>(), directories: 0, errors: 0 }, config, sink.share(), size_sink.share())
             let publish = sink.share()
             let _ = std.sync.Sink.send(publish, TuiMsg.Subtree(Vec.new<Match>(), part.directories % 1024, part.errors))
             std.sync.Sink.release(move publish)
@@ -271,5 +284,29 @@ fn scan_live_parallel(path: str, config: Config, move sink: std.sync.Sink<TuiMsg
         })
     }
     merge_discovered(move state, move parts)
+}
+
+fn scan_live_parallel(path: str, config: Config, move sink: std.sync.Sink<TuiMsg>) -> ScanState needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let work = std.sync.Channel.new<Match>(64u64)
+    let size_sink = work.sink()
+    let receiver = std.sync.Channel.with_receiver(work, |receiver| receiver.share())
+    let worker_count = worker_limit(config.threads, std.tasks.Tasks.width())
+    let state = scope {
+        let consumers = fork {
+            std.tasks.for_n_bounded(worker_count, worker_count, |_| size_worker(receiver.share(), sink.share(), config.one_file_system, config.root_device))
+        }
+        let state = scan_live_discovery(path, config, sink.share(), size_sink.share())
+        std.sync.Sink.release(move size_sink)
+        let sized = std.tasks.Task.join_ok(move consumers)
+        std.sync.Sink.release(move sink)
+        let measured = Vec.new<(Match, u64)>()
+        for batch in move sized {
+            for item in move batch { measured.push(item) }
+        }
+        if config.discovery_only { state } else { merge_measured(move state, move measured) }
+    }
+    std.sync.Receiver.release(move receiver)
+    std.sync.Channel.release(move work)
+    state
 }
 

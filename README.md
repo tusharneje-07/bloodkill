@@ -98,12 +98,14 @@ j/k to navigate, space to select, d to request deletion,
 confirm or cancel. --dry-run runs the same confirmation flow but
 does not modify the filesystem.
 
-`--threads N` bounds concurrent root-subtree discovery and dependency-size
-walks in both modes. Omitting it uses Blood's work-stealing task pool. The TUI
-starts its background scan after opening, streams each match from its parallel
-traversal workers, starts that match's size walk immediately, and applies the
-size update while other workers continue discovery. The bounded traversal pool
-keeps concurrent discovery and size work within the configured worker count.
+`--threads N` bounds active root-subtree discovery tasks and size workers in
+both modes. Omitting it uses Blood's work-stealing pool width. The TUI starts
+its background scan after opening, streams each match from its parallel
+traversal workers, and queues size work separately so a large directory does
+not hold that traversal branch while it is measured. The bounded work queue
+applies backpressure if size workers fall behind. Blood's task pool bounds the
+native worker threads; `--threads` bounds the tasks scheduled for each kind of
+work.
 The header shows elapsed scan time and freezes it when traversal and sizing end.
 Relative exclude paths are resolved from the current working directory.
 The deletion confirmation lists selected paths and uses up/down to scroll them.
