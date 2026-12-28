@@ -1,0 +1,201 @@
+namespace bloodkill
+
+@derive(Show)
+struct Config {
+    root: str
+    names: Vec<str>
+    json: bool
+    full: bool
+    one_file_system: bool
+    root_device: u64
+    no_tui: bool
+    dry_run: bool
+    clear_cache: bool
+    excludes: Vec<str>
+    sort: str
+    discovery_only: bool
+    threads: u64
+}
+@derive(Copy, Show)
+enum SizeStatus { Pending, Complete, Partial, Omitted }
+
+@derive(Show)
+struct Match {
+    name: str
+    path: str
+    size: u64
+    files: u64
+    age_days: u64
+    dev: u64
+    inode: u64
+    inode_hi: u64
+    size_status: SizeStatus = .Complete
+}
+
+@derive(std.Json)
+struct JsonMatch {
+    name: str
+    path: str
+    size: u64
+    files: u64
+    size_status: str
+}
+
+@derive(std.Json)
+struct JsonReport {
+    directories_scanned: u64
+    errors: u64
+    matches: Vec<JsonMatch>
+}
+
+struct ScanState {
+    matches: Vec<Match>
+    seen: Set<str>
+    directories: u64
+    errors: u64
+}
+
+@derive(Copy, Show)
+struct DeleteReport {
+    deleted: u64
+    would_delete: u64
+    apparent_bytes: u64
+    errors: u64
+}
+
+@derive(Show)
+enum TuiMsg {
+    Redraw,
+    Quit,
+    Progress(u64, u64),
+    Subtree(Vec<Match>, u64, u64),
+    SizedBatch(Vec<Match>, u64),
+    Finished(u64, u64, u64),
+    CleanupProgress(u64, u64, str, DeleteReport),
+    CleanupFinished(DeleteReport),
+    Elapsed(u64),
+}
+
+struct TuiState {
+    matches: Vec<Match>
+    selected: Set<str>
+    cursor: u64
+    confirm: bool
+    confirm_offset: u64
+    confirmed: bool
+    dry_run: bool
+    frame: u64
+    directories_scanned: u64
+    errors: u64
+    scan_finished: bool
+    sort: str
+    filter: str
+    searching: bool
+    sort_dirty: bool
+    one_file_system: bool
+    root_device: u64
+    elapsed_ms: u64 = 0
+}
+
+struct CleanupState {
+    completed: u64
+    total: u64
+    current_path: str
+    report: DeleteReport
+    finished: bool
+    dry_run: bool
+    frame: u64
+}
+
+fn defaults() -> Config {
+    let names = Vec.new<str>()
+    names.push("node_modules")
+    names.push("venv")
+    names.push(".venv")
+    Config { root: ".", names, json: false, full: false, one_file_system: false, root_device: 0, no_tui: false, dry_run: false, clear_cache: false, excludes: Vec.new<str>(), sort: "size", discovery_only: false, threads: 0 }
+}
+
+fn invalid_arg(message: str) needs { std.sys.Stdio, std.sys.Process } {
+    std.sys.Stdio.eprintln("bloodkill: ${message}\n")
+    std.sys.Process.exit(2)
+}
+
+fn usage() -> str {
+    "BloodKill - dependency directory scanner\n\nUsage: bloodkill [options]\n\n  --path PATH       scan PATH (default: .)\n  --full            scan from / (skips /proc, /sys and /dev)\n  --one-file-system do not cross mount/device boundaries\n  --type A,B        replace default names\n  --include A,B     add directory names\n  --exclude PATH    skip a directory subtree (repeatable)\n  --threads N       bound CLI subtree discovery and size workers\n  --sort KEY        size, path, or type\n  --discovery-only  skip directory size calculation\n  --json            emit machine-readable JSON\n  --no-tui          use non-interactive output\n  --dry-run         confirm deletion without modifying the filesystem\n  --clear-cache     clear local cache and exit\n  --version         print version\n  --help            show this help\n"
+}
+
+fn split_names(value: str) -> Vec<str> {
+    let names = Vec.new<str>()
+    for item in value.split(",") {
+        let name = item.trim().clone()
+        if !name.is_empty() { names.push(name) }
+    }
+    names
+}
+
+fn parse_args(move args: Vec<str>) -> Config needs { std.sys.Stdio, std.sys.Process } fails { std.sys.IoError } {
+    let config = defaults()
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i]
+        if arg == "--help" || arg == "-h" {
+            std.sys.Stdio.write_out(usage())?
+            std.sys.Process.exit(0)
+            return config
+        }
+        if arg == "--version" {
+            std.sys.Stdio.write_out("bloodkill 0.1.0\n")?
+            std.sys.Process.exit(0)
+            return config
+        }
+        if arg == "--json" { config.json = true; config.no_tui = true }
+        else if arg == "--no-tui" { config.no_tui = true }
+        else if arg == "--dry-run" { config.dry_run = true }
+        else if arg == "--clear-cache" { config.clear_cache = true }
+        else if arg == "--discovery-only" { config.discovery_only = true }
+        else if arg == "--full" { config.full = true; config.root = "/" }
+        else if arg == "--one-file-system" { config.one_file_system = true }
+        else if arg == "--path" {
+            i += 1
+            if i < args.len() { config.root = args[i].clone() }
+            else { invalid_arg("--path requires a directory") }
+        }
+        else if arg == "--type" {
+            i += 1
+            if i < args.len() { config.names = split_names(args[i].clone()) }
+            else { invalid_arg("--type requires a comma-separated list") }
+        }
+        else if arg == "--include" {
+            i += 1
+            if i < args.len() { for name in split_names(args[i].clone()) { if !config.names.contains(name.clone()) { config.names.push(name.clone()) } } }
+            else { invalid_arg("--include requires a comma-separated list") }
+        }
+        else if arg == "--exclude" {
+            i += 1
+            if i < args.len() { config.excludes.push(args[i].clone()) }
+            else { invalid_arg("--exclude requires a path") }
+        }
+        else if arg == "--sort" {
+            i += 1
+            if i >= args.len() { invalid_arg("--sort requires size, path, or type") }
+            config.sort = args[i].clone()
+            if config.sort != "size" && config.sort != "path" && config.sort != "type" { invalid_arg("--sort must be size, path, or type") }
+        }
+        else if arg == "--threads" {
+            i += 1
+            if i >= args.len() { invalid_arg("--threads requires a positive integer") }
+            else {
+                let parsed: Option<u64> = try { .Some(std.num.parse_u64(args[i])?) } catch {
+                    std.Malformed { .. } => .None,
+                    std.Overflow { .. } => .None,
+                }
+                if parsed is .Some(count) && count > 0 { config.threads = count }
+                else { invalid_arg("--threads requires a positive integer") }
+            }
+        }
+        else { invalid_arg("unknown option '$arg'") }
+        i += 1
+    }
+    config
+}
+

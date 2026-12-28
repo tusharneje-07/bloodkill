@@ -1,0 +1,3 @@
+[submodule "vendor/batatui"]
+	path = vendor/batatui
+	url = https://github.com/orhun/batatui.git

@@ -1,0 +1,589 @@
+namespace bloodkill
+
+fn size_status_text(status: SizeStatus) -> str {
+    match status {
+        .Pending => "sizing…",
+        .Complete => "complete",
+        .Partial => "partial",
+        .Omitted => "skipped",
+    }
+}
+
+fn display_size(item: Match) -> str {
+    match item.size_status {
+        .Pending => "sizing…",
+        .Partial => "~${human_size(item.size)}",
+        .Omitted => "not measured",
+        .Complete => human_size(item.size),
+    }
+}
+
+fn sort_matches(mut matches: Vec<Match>, sort: str) {
+    if sort == "path" { matches.sort_by { a, b => a.path.cmp(b.path) } }
+    else if sort == "type" { matches.sort_by { a, b => a.name.cmp(b.name) } }
+    else { matches.sort_by { a, b => b.size.cmp(a.size) } }
+}
+
+fn visible_indices(app: TuiState) -> Vec<u64> {
+    let visible = Vec.new<u64>()
+    let i: u64 = 0
+    while i < app.matches.len() {
+        let item = app.matches[i]
+        if app.filter.is_empty() || item.path.contains(app.filter) || item.name.contains(app.filter) { visible.push(i) }
+        i += 1
+    }
+    visible
+}
+
+fn human_size(size: u64) -> str {
+    if size < 1024 { return "${size} B" }
+    if size < 1024 * 1024 { return "${size / 1024} KB" }
+    if size < 1024 * 1024 * 1024 { return "${size / (1024 * 1024)} MB" }
+    "${size / (1024 * 1024 * 1024)} GB"
+}
+
+fn elapsed_text(milliseconds: u64) -> str {
+    "${milliseconds / 1000}.${milliseconds % 1000 / 100}s"
+}
+
+fn output(state: ScanState, config: Config) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if config.json {
+        let matches = Vec.new<JsonMatch>()
+        for item in state.matches {
+            matches.push(JsonMatch { name: item.name.clone(), path: item.path.clone(), size: item.size, files: item.files, size_status: size_status_text(item.size_status) })
+        }
+        let report = JsonReport { directories_scanned: state.directories, errors: state.errors, matches }
+        std.sys.Stdio.write_out("${std.json.encode(report)}\n")?
+        return
+    }
+    std.sys.Stdio.write_out("BLOODKILL\nDirectories scanned: ${state.directories}  Matches: ${state.matches.len()}  Errors: ${state.errors}\n\nTYPE\tSIZE\tPATH\n")?
+    for item in state.matches {
+        std.sys.Stdio.write_out("${item.name}\t${display_size(item)}\t${item.path}\n")?
+    }
+}
+
+fn blood_rgb(hex: u64) -> batatui.Color {
+    batatui.Color.Rgb((hex / 65536 % 256).to_u8(), (hex / 256 % 256).to_u8(), (hex % 256).to_u8())
+}
+
+fn blood_ink() -> batatui.Color { blood_rgb(0x14090e) }
+fn blood_wine() -> batatui.Color { blood_rgb(0x290e19) }
+fn blood_garnet() -> batatui.Color { blood_rgb(0x811331) }
+fn blood_coral() -> batatui.Color { blood_rgb(0xff6375) }
+fn blood_peach() -> batatui.Color { blood_rgb(0xffb49b) }
+fn blood_cream() -> batatui.Color { blood_rgb(0xffeee2) }
+fn blood_muted() -> batatui.Color { blood_rgb(0xc8919a) }
+
+fn to_tui_color(c: batatui.Color) -> tui.Color {
+    match c {
+        .Rgb(r,g,b) => tui.Color.rgb(r,g,b)
+        .Indexed(i) => tui.Color.palette(i)
+        .Black => tui.Color.ansi(0), .Red => tui.Color.ansi(1), .Green => tui.Color.ansi(2),
+        .Yellow => tui.Color.ansi(3), .Blue => tui.Color.ansi(4), .Magenta => tui.Color.ansi(5),
+        .Cyan => tui.Color.ansi(6), .Gray => tui.Color.ansi(7), .DarkGray => tui.Color.ansi(8),
+        .LightRed => tui.Color.ansi(9), .LightGreen => tui.Color.ansi(10), .LightYellow => tui.Color.ansi(11),
+        .LightBlue => tui.Color.ansi(12), .LightMagenta => tui.Color.ansi(13), .LightCyan => tui.Color.ansi(14),
+        .White => tui.Color.ansi(15), .Inherit | .Reset => tui.Color.default(),
+    }
+}
+
+fn to_tui_style(s: batatui.Style) -> tui.Style {
+    tui.Style {
+        foreground: to_tui_color(s.fg),
+        background: to_tui_color(s.bg),
+        bold: s.add & batatui.BOLD != 0,
+        dim: s.add & batatui.DIM != 0,
+        italic: s.add & batatui.ITALIC != 0,
+        underline: s.add & batatui.UNDERLINED != 0,
+        reverse: s.add & batatui.REVERSED != 0,
+        strike: s.add & batatui.CROSSED_OUT != 0,
+    }
+}
+
+fn emit_batatui(mut view: tui.View<TuiMsg>, frame: batatui.Frame) {
+    view.rich(tui.TextOptions { width: .Fill, height: .Fill, wrap: false }) { mut view =>
+        let y: u64 = 0
+        while y < frame.buffer.area.h {
+            let previous = batatui.Style {}
+            let run = ""
+            for x in 0..frame.buffer.area.w {
+                let index = frame.buffer.index(x, y)
+                let cell = frame.buffer.cells[index]
+                if cell.hidden { continue }
+                if !run.is_empty() && cell.style != previous {
+                    view.span(run, to_tui_style(previous))
+                    run = ""
+                }
+                previous = cell.style
+                run.push(cell.symbol)
+            }
+            if !run.is_empty() { view.span(run, to_tui_style(previous)) }
+            if y + 1 < frame.buffer.area.h { view.span("\n", tui.Style {}) }
+            y += 1
+        }
+    }
+}
+
+fn confirmation_paths(app: TuiState, offset: u64, limit: u64) -> Vec<str> {
+    let paths = Vec.new<str>()
+    let selected_index: u64 = 0
+    for item in app.matches {
+        if !app.selected.contains(item.path.clone()) { continue }
+        if selected_index >= offset && paths.len() < limit { paths.push(item.path.clone()) }
+        selected_index += 1
+    }
+    paths
+}
+
+fn tui_draw(mut app: TuiState, mut view: tui.View<TuiMsg>) {
+    if app.sort_dirty {
+        sort_matches(mut app.matches, app.sort)
+        app.sort_dirty = false
+    }
+    let visible = visible_indices(app)
+    if visible.is_empty() { app.cursor = 0 }
+    else if app.cursor >= visible.len() { app.cursor = visible.len() - 1 }
+    app.frame += 1
+    let width = view.width().to_u64()
+    let height = view.height().to_u64()
+    let area = batatui.rect(0, 0, width, height)
+    let frame = batatui.Frame { buffer: batatui.Buffer.new(area), count: app.frame }
+    frame.buffer.paint(area, batatui.Style { fg: blood_cream(), bg: blood_ink() })
+
+    let total: u64 = 0
+    let selected_size: u64 = 0
+    let node_bytes: u64 = 0
+    let venv_bytes: u64 = 0
+    let dot_venv_bytes: u64 = 0
+    let total_files: u64 = 0
+    let pending_sizes: u64 = 0
+    let partial_sizes: u64 = 0
+    let omitted_sizes: u64 = 0
+    for item in app.matches {
+        total += item.size
+        total_files += item.files
+        match item.size_status {
+            .Pending => pending_sizes += 1,
+            .Partial => partial_sizes += 1,
+            .Omitted => omitted_sizes += 1,
+            .Complete => (),
+        }
+        if item.name == "node_modules" { node_bytes += item.size }
+        else if item.name == "venv" { venv_bytes += item.size }
+        else if item.name == ".venv" { dot_venv_bytes += item.size }
+        if app.selected.contains(item.path.clone()) { selected_size += item.size }
+    }
+
+    let bands = batatui.Layout {
+        constraints: [.Length(1), .Length(8), .Length(1), .Fill(1), .Length(1)],
+        direction: .Vertical,
+        spacing: 0,
+    }.split(area)
+
+    let header_area = bands[0]
+    frame.buffer.paint(header_area, batatui.Style { bg: blood_wine() })
+    let pulse = match app.frame % 4 { 0 => "◈", 1 => "◆", 2 => "◇", _ => "◆" }
+    batatui.rich([
+        batatui.span(" $pulse  BLOODKILL ", batatui.Style { fg: blood_coral(), add: batatui.BOLD }),
+        batatui.span("/  DEPENDENCY CLEANUP", batatui.Style { fg: blood_muted() }),
+        batatui.span(if app.scan_finished { "     SCAN COMPLETE" } else { "     SCANNING …" }, batatui.Style { fg: blood_peach(), add: batatui.BOLD }),
+        batatui.span("  ·  ${elapsed_text(app.elapsed_ms)}", batatui.Style { fg: blood_muted() }),
+    ]).render(header_area, mut frame.buffer)
+
+    let cards = batatui.Layout {
+        constraints: [.Percentage(27), .Percentage(43), .Percentage(30)],
+        direction: .Horizontal,
+        spacing: 1,
+    }.split(bands[1])
+
+    let total_block = batatui.Block {
+        title: " RECLAIMABLE ", kind: .Rounded,
+        style: batatui.Style { fg: blood_cream(), bg: blood_wine() },
+        border_style: batatui.Style { fg: blood_coral() },
+    }
+    total_block.render(cards[0], mut frame.buffer)
+    let total_inner = total_block.inner(cards[0])
+    frame.buffer.write(total_inner.row(0), "${human_size(total)}", batatui.Style { fg: blood_cream(), add: batatui.BOLD })
+    frame.buffer.write(total_inner.row(1), "${app.matches.len()} directories · ${total_files} files", batatui.Style { fg: blood_muted() })
+    frame.buffer.write(total_inner.row(2), "${app.directories_scanned} dirs visited", batatui.Style { fg: blood_muted() })
+    if pending_sizes > 0 { frame.buffer.write(total_inner.row(3), "${pending_sizes} sizes in progress", batatui.Style { fg: blood_coral() }) }
+    else if omitted_sizes > 0 { frame.buffer.write(total_inner.row(3), "${omitted_sizes} sizes not measured", batatui.Style { fg: blood_peach() }) }
+    else if partial_sizes > 0 { frame.buffer.write(total_inner.row(3), "${partial_sizes} partial size totals", batatui.Style { fg: blood_peach() }) }
+    else if app.errors > 0 { frame.buffer.write(total_inner.row(3), "${app.errors} unreadable paths", batatui.Style { fg: blood_peach() }) }
+    else { frame.buffer.write(total_inner.row(3), "No scan errors", batatui.Style { fg: blood_peach() }) }
+
+    let type_block = batatui.Block {
+        title: " SIZE BY TYPE ", kind: .Rounded,
+        style: batatui.Style { fg: blood_cream(), bg: blood_wine() },
+        border_style: batatui.Style { fg: blood_garnet() },
+    }
+    type_block.render(cards[1], mut frame.buffer)
+    let type_inner = type_block.inner(cards[1])
+    let type_bars = batatui.BarGroup { bars: [
+        batatui.Bar { label: "node_modules", value: node_bytes, display: .Some(human_size(node_bytes)), style: batatui.Style { fg: blood_coral() } },
+        batatui.Bar { label: "venv", value: venv_bytes, display: .Some(human_size(venv_bytes)), style: batatui.Style { fg: blood_peach() } },
+        batatui.Bar { label: ".venv", value: dot_venv_bytes, display: .Some(human_size(dot_venv_bytes)), style: batatui.Style { fg: blood_muted() } },
+    ] }
+    batatui.BarChart {
+        groups: [type_bars], direction: .Horizontal, bar_width: 1, bar_gap: 1,
+        bar_style: batatui.Style { fg: blood_garnet() }, label_style: batatui.Style { fg: blood_cream() },
+    }.render(type_inner, mut frame.buffer)
+
+    let selected_block = batatui.Block {
+        title: " SELECTED SPACE ", kind: .Rounded,
+        style: batatui.Style { fg: blood_cream(), bg: blood_wine() },
+        border_style: batatui.Style { fg: blood_peach() },
+    }
+    selected_block.render(cards[2], mut frame.buffer)
+    let selected_inner = selected_block.inner(cards[2])
+    let ratio = if total == 0 { 0.0 } else { selected_size.to_f64() / total.to_f64() }
+    let gauge_label = "${human_size(selected_size)} selected"
+    batatui.Gauge {
+        ratio,
+        unicode: true,
+        label: .Some(batatui.plain(gauge_label)),
+        gauge_style: batatui.Style { fg: blood_cream(), bg: blood_garnet() },
+    }.render(selected_inner.row(0), mut frame.buffer)
+    frame.buffer.write(selected_inner.row(1), "${app.selected.len()} selected · ${human_size(selected_size)}", batatui.Style { fg: blood_peach() })
+    frame.buffer.write(selected_inner.row(2), "${human_size(total)} available · ${app.matches.len()} directories", batatui.Style { fg: blood_muted() })
+    frame.buffer.write(selected_inner.row(3), "${(ratio * 100.0).to_u64()}% of reclaimable space", batatui.Style { fg: blood_peach() })
+
+    frame.buffer.write(bands[2], "  PROJECTS", batatui.Style { fg: blood_coral(), bg: blood_garnet(), add: batatui.BOLD })
+    let list_area = bands[3]
+    let header = batatui.row(["DIRECTORY", "AGE", "SIZE"])
+    header.style = batatui.Style { fg: blood_ink(), bg: blood_peach(), add: batatui.BOLD }
+    let rows: Vec<batatui.Row> = []
+    for ix in visible {
+        let item = app.matches[ix]
+        let item_row = batatui.row([item.path.clone(), "${item.age_days}d", display_size(item)])
+        if app.selected.contains(item.path.clone()) { item_row.style = batatui.Style { fg: blood_cream(), bg: blood_garnet() } }
+        rows.push(move item_row)
+    }
+    if rows.is_empty() { rows.push(batatui.row(["No dependency directories found", "", ""])) }
+    let selection = batatui.Selection { selected: .Some(app.cursor) }
+    batatui.Table {
+        rows,
+        widths: [.Fill(1), .Length(8), .Length(12)],
+        header: .Some(move header),
+        style: batatui.Style { fg: blood_cream(), bg: blood_ink() },
+        row_highlight: batatui.Style { fg: blood_cream(), bg: focus_background(app.frame), add: batatui.BOLD },
+        symbol: batatui.span("› ", batatui.Style { fg: blood_coral(), add: batatui.BOLD }),
+        column_spacing: 2,
+    }.render(list_area, mut frame.buffer, mut selection)
+
+    let footer = batatui.rich([
+        batatui.span(" ↑↓ ", batatui.Style { fg: blood_ink(), bg: blood_peach(), add: batatui.BOLD }),
+        batatui.span(" move   ", batatui.Style { fg: blood_muted() }),
+        batatui.span("SPACE", batatui.Style { fg: blood_ink(), bg: blood_garnet(), add: batatui.BOLD }),
+        batatui.span(" select   ", batatui.Style { fg: blood_muted() }),
+        batatui.span("D", batatui.Style { fg: blood_ink(), bg: blood_coral(), add: batatui.BOLD }),
+        batatui.span(" delete   ", batatui.Style { fg: blood_muted() }),
+        batatui.span("S", batatui.Style { fg: blood_ink(), bg: blood_garnet(), add: batatui.BOLD }),
+        batatui.span(" sort:${app.sort}   ", batatui.Style { fg: blood_muted() }),
+        batatui.span(if app.searching { "/${app.filter}_" } else if !app.filter.is_empty() { "FILTER:${app.filter}   " } else { "/ search   " }, batatui.Style { fg: blood_peach() }),
+        batatui.span("Q", batatui.Style { fg: blood_ink(), bg: blood_peach(), add: batatui.BOLD }),
+        batatui.span(" quit", batatui.Style { fg: blood_muted() }),
+    ])
+    footer.render(bands[4], mut frame.buffer)
+
+    if app.confirm {
+        let max_dialog_h = if area.h > 6 { area.h - 4 } else { area.h }
+        let dialog_h = std.num.min(app.selected.len() + 4, max_dialog_h)
+        let dialog_w = if area.w > 2 { area.w - 2 } else { area.w }
+        let dialog = area.centered(dialog_w, dialog_h)
+        let box = batatui.Block {
+            title: if app.dry_run { " DRY RUN · CONFIRM CLEANUP " } else { " CONFIRM CLEANUP " },
+            kind: .Double,
+            style: batatui.Style { fg: blood_cream(), bg: blood_wine() },
+            border_style: batatui.Style { fg: blood_coral() },
+        }
+        box.render(dialog, mut frame.buffer)
+        let inner = box.inner(dialog)
+        frame.buffer.write(inner.row(0), "${app.selected.len()} directories · ${human_size(selected_size)}", batatui.Style { fg: blood_peach(), add: batatui.BOLD })
+        let path_rows = if inner.h > 2 { inner.h - 2 } else { 1 }
+        let max_offset = if app.selected.len() > path_rows { app.selected.len() - path_rows } else { 0 }
+        if app.confirm_offset > max_offset { app.confirm_offset = max_offset }
+        let paths = confirmation_paths(app, app.confirm_offset, path_rows)
+        let shown: u64 = 0
+        for path in paths {
+            frame.buffer.write(inner.row(1 + shown), path, batatui.Style { fg: blood_cream() })
+            shown += 1
+        }
+        let first = app.confirm_offset + 1
+        let last = std.num.min(app.selected.len(), app.confirm_offset + path_rows)
+        frame.buffer.write(inner.row(inner.h - 1), "${first}-${last}/${app.selected.len()} · ↑↓ paths · Y confirm · N cancel", batatui.Style { fg: blood_peach() })
+    }
+
+    emit_batatui(mut view, frame)
+}
+
+fn cleanup_draw(mut app: CleanupState, mut view: tui.View<TuiMsg>) {
+    app.frame += 1
+    let width = view.width().to_u64()
+    let height = view.height().to_u64()
+    let area = batatui.rect(0, 0, width, height)
+    let frame = batatui.Frame { buffer: batatui.Buffer.new(area), count: app.frame }
+    frame.buffer.paint(area, batatui.Style { fg: blood_cream(), bg: blood_ink() })
+    let block = batatui.Block {
+        title: if app.dry_run { " BLOODKILL · DRY RUN " } else { " BLOODKILL · CLEANUP " },
+        kind: .Rounded,
+        style: batatui.Style { fg: blood_cream(), bg: blood_wine() },
+        border_style: batatui.Style { fg: blood_coral() },
+    }
+    block.render(area, mut frame.buffer)
+    let inner = block.inner(area)
+    let pulse = match app.frame % 4 { 0 => "◈", 1 => "◆", 2 => "◇", _ => "◆" }
+    let status = if app.finished { "CLEANUP COMPLETE" } else if app.dry_run { "PREVIEWING SELECTED DIRECTORIES" } else { "REMOVING SELECTED DIRECTORIES" }
+    frame.buffer.write(inner.row(0), "$pulse  $status", batatui.Style { fg: blood_coral(), add: batatui.BOLD })
+    let ratio = if app.total == 0 { 1.0 } else { app.completed.to_f64() / app.total.to_f64() }
+    let label = "${app.completed}/${app.total} directories · ${human_size(app.report.apparent_bytes)}"
+    batatui.Gauge {
+        ratio,
+        unicode: true,
+        label: .Some(batatui.plain(label)),
+        gauge_style: batatui.Style { fg: blood_cream(), bg: blood_garnet() },
+    }.render(inner.row(1), mut frame.buffer)
+    frame.buffer.write(inner.row(2), app.current_path, batatui.Style { fg: blood_peach() })
+    let count_label = if app.dry_run { "would remove ${app.report.would_delete}" } else { "removed ${app.report.deleted}" }
+    frame.buffer.write(inner.row(3), "$count_label · ${app.report.errors} skipped", batatui.Style { fg: blood_muted() })
+    let footer = if app.finished { " q  close  ·  estimates use apparent file bytes " } else { "  cleanup runs in the background · please wait  " }
+    frame.buffer.write(inner.row(inner.h - 1), footer, batatui.Style { fg: blood_ink(), bg: blood_peach(), add: batatui.BOLD })
+    emit_batatui(mut view, frame)
+}
+
+fn focus_background(frame: u64) -> batatui.Color {
+    match frame % 6 {
+        0 | 5 => blood_garnet(),
+        1 | 4 => blood_rgb(0x9d1b3f),
+        _ => blood_rgb(0xb7244a),
+    }
+}
+
+fn tui_on(mut app: TuiState, move msg: TuiMsg) -> tui.Action {
+    match move msg {
+        TuiMsg.Redraw => tui.Action.Redraw,
+        TuiMsg.Quit => tui.Action.Quit,
+        TuiMsg.Progress(dirs, errors) => { app.directories_scanned += dirs; app.errors += errors; tui.Action.None },
+        TuiMsg.Subtree(items, dirs, errors) => {
+            app.directories_scanned += dirs
+            app.errors += errors
+            for item in move items { app.matches.push(item) }
+            app.sort_dirty = true
+            tui.Action.None
+        },
+        TuiMsg.SizedBatch(items, errors) => {
+            app.errors += errors
+            for item in move items {
+                let i: u64 = 0
+                while i < app.matches.len() {
+                    if app.matches[i].path == item.path {
+                        app.matches[i] = item
+                        break
+                    }
+                    i += 1
+                }
+            }
+            app.sort_dirty = true
+            tui.Action.None
+        },
+        TuiMsg.Finished(dirs, errors, elapsed_ms) => { app.directories_scanned = dirs; app.errors = errors; app.elapsed_ms = elapsed_ms; app.scan_finished = true; tui.Action.Redraw },
+        TuiMsg.Elapsed(elapsed_ms) => { if !app.scan_finished { app.elapsed_ms = elapsed_ms }; tui.Action.Redraw },
+        TuiMsg.CleanupProgress(_, _, _, _) | TuiMsg.CleanupFinished(_) => tui.Action.None,
+    }
+}
+
+fn cleanup_on(mut app: CleanupState, move msg: TuiMsg) -> tui.Action {
+    match move msg {
+        TuiMsg.CleanupProgress(completed, total, path, report) => {
+            app.completed = completed
+            app.total = total
+            app.current_path = path
+            app.report = report
+            tui.Action.Redraw
+        },
+        TuiMsg.CleanupFinished(report) => {
+            app.report = report
+            app.completed = app.total
+            app.finished = true
+            tui.Action.Redraw
+        },
+        _ => tui.Action.None,
+    }
+}
+
+fn cleanup_event(mut app: CleanupState, ev: terminal.Event, _input: [u8]) -> tui.Action {
+    if !app.finished { return tui.Action.None }
+    if ev is terminal.Event.Key { code, kind, .. } {
+        if kind != terminal.KEY_RELEASE && (code == 'q' || code == terminal.KEY_ENTER || code == terminal.KEY_ESCAPE) { return tui.Action.Quit }
+    }
+    tui.Action.None
+}
+
+fn tui_event(mut app: TuiState, ev: terminal.Event, _input: [u8]) -> tui.Action {
+    if ev is terminal.Event.Key { code, kind, .. } {
+        if kind == terminal.KEY_RELEASE { return tui.Action.None }
+        if !app.searching && (code == 'q' || code == terminal.KEY_ESCAPE) { return tui.Action.Quit }
+        if app.confirm {
+            if code == 'y' || code == 'Y' { app.confirmed = true; return tui.Action.Quit }
+            if code == 'n' || code == 'N' { app.confirm = false; app.confirm_offset = 0; return tui.Action.Redraw }
+            if code == terminal.KEY_UP || code == 'k' {
+                if app.confirm_offset > 0 { app.confirm_offset -= 1; return tui.Action.Redraw }
+            }
+            if code == terminal.KEY_DOWN || code == 'j' {
+                if app.confirm_offset + 1 < app.selected.len() { app.confirm_offset += 1; return tui.Action.Redraw }
+            }
+            return tui.Action.None
+        }
+        if app.searching {
+            if code == terminal.KEY_ESCAPE { app.searching = false; app.filter = ""; app.cursor = 0; return tui.Action.Redraw }
+            if code == terminal.KEY_ENTER { app.searching = false; return tui.Action.Redraw }
+            if code == terminal.KEY_BACKSPACE {
+                if !app.filter.is_empty() { let at = std.text.prev_grapheme(app.filter, app.filter.len()); app.filter = app.filter[0..at].clone() }
+                app.cursor = 0
+                return tui.Action.Redraw
+            }
+            if code >= 32 && code <= 0x10ffff { app.filter.push(std.text.from_scalar(code)); app.cursor = 0; return tui.Action.Redraw }
+            return tui.Action.None
+        }
+        if code == '/' { app.searching = true; app.filter = ""; app.cursor = 0; return tui.Action.Redraw }
+        if code == terminal.KEY_UP || code == 'k' {
+            if app.cursor > 0 { app.cursor -= 1; return tui.Action.Redraw }
+        }
+        if code == terminal.KEY_DOWN || code == 'j' {
+            let visible = visible_indices(app)
+            if app.cursor + 1 < visible.len() { app.cursor += 1; return tui.Action.Redraw }
+        }
+        if code == 's' || code == 'S' {
+            app.sort = if app.sort == "size" { "path" } else if app.sort == "path" { "type" } else { "size" }
+            sort_matches(mut app.matches, app.sort)
+            return tui.Action.Redraw
+        }
+        if code == ' ' {
+            let visible = visible_indices(app)
+            if visible.is_empty() { return tui.Action.None }
+            let path = app.matches[visible[app.cursor]].path.clone()
+            if app.selected.contains(path.clone()) { app.selected.remove(path) }
+            else { app.selected.insert(path) }
+            return tui.Action.Redraw
+        }
+        if code == 'd' || code == 'D' {
+            let visible = visible_indices(app)
+            if !visible.is_empty() {
+                if app.selected.is_empty() { app.selected.insert(app.matches[visible[app.cursor]].path.clone()) }
+                app.confirm = true
+                app.confirm_offset = 0
+                return tui.Action.Redraw
+            }
+        }
+    }
+    tui.Action.None
+}
+
+fn run_tui(config: Config, dry_run: bool) -> TuiState needs {
+    terminal.HostSys,
+    terminal.TermWakeCtlSys,
+    terminal.TermWakeSys,
+    std.os.Libc,
+    std.os.ExitCleanup,
+    std.sys.Env,
+    std.sys.Fs,
+    std.sys.Clock,
+    std.tasks.Tasks,
+} {
+    let channel = std.sync.Channel.new<TuiMsg>(256u64)
+    let sink = channel.sink()
+    let app = scope {
+    let started_ns = std.sys.Clock.wall().ns
+    let worker = fork {
+        std.tasks.fiber_sleep(100_000_000u64)
+        let state = scan_live_parallel(config.root, config, sink.share())
+        let elapsed_ms = ((std.sys.Clock.wall().ns - started_ns) / 1_000_000).to_u64()
+        let finish_sink = sink.share()
+        let _ = std.sync.Sink.send(finish_sink, TuiMsg.Finished(state.directories, state.errors, elapsed_ms))
+        std.sync.Sink.release(move finish_sink)
+        state
+    }
+    let timer = fork {
+        loop {
+            if std.tasks.scope_cancelled() { break }
+            std.tasks.fiber_sleep(1_000_000_000u64)
+            if std.tasks.scope_cancelled() { break }
+            let elapsed_ms = ((std.sys.Clock.wall().ns - started_ns) / 1_000_000).to_u64()
+            let tick_sink = sink.share()
+            let _ = std.sync.Sink.send(tick_sink, TuiMsg.Elapsed(elapsed_ms))
+            std.sync.Sink.release(move tick_sink)
+        }
+    }
+    let app = TuiState {
+        matches: Vec.new<Match>(),
+        selected: Set.new<str>(),
+        cursor: 0,
+        confirm: false,
+        confirm_offset: 0,
+        confirmed: false,
+        dry_run,
+        frame: 0,
+        directories_scanned: 0,
+        errors: 0,
+        scan_finished: false,
+        sort: config.sort.clone(),
+        filter: "",
+        searching: false,
+        sort_dirty: false,
+        one_file_system: config.one_file_system,
+        root_device: config.root_device,
+    }
+    let caps = terminal.caps_from_env()
+    let runtime = tui.Runtime.new<TuiMsg>(80u16, 24u16, ui.tokens.Theme.Dark, caps, tui.RunConfig { title: "BloodKill", tick_ms: 160u64 })
+    let wake = terminal.WakeChannel.open()
+    let _ = tui.run(mut runtime, mut app, tui.RunConfig { title: "BloodKill", tick_ms: 160u64 }, wake, channel, tui_draw, tui_on, tui_event)
+    terminal.WakeChannel.close(move wake)
+    std.tasks.Task.cancel(move timer)
+    std.sync.Channel.release(move channel)
+    if app.scan_finished { let _ = std.tasks.Task.join_ok(move worker) }
+    else { std.tasks.Task.cancel(move worker) }
+    app
+    }
+    std.sync.Sink.release(move sink)
+    app
+}
+
+fn run_cleanup_tui(app: TuiState, dry_run: bool) -> DeleteReport needs {
+    terminal.HostSys,
+    terminal.TermWakeCtlSys,
+    terminal.TermWakeSys,
+    std.os.Libc,
+    std.os.ExitCleanup,
+    std.sys.Fs,
+    std.sys.Env,
+    std.tasks.Tasks,
+} {
+    let channel = std.sync.Channel.new<TuiMsg>(64u64)
+    let sink = channel.sink()
+    let report = scope {
+        let worker = fork {
+            std.tasks.fiber_sleep(100_000_000u64)
+            delete_confirmed(app, dry_run, sink.share())
+        }
+        let state = CleanupState {
+            completed: 0,
+            total: app.selected.len(),
+            current_path: "Preparing cleanup…",
+            report: DeleteReport { deleted: 0, would_delete: 0, apparent_bytes: 0, errors: 0 },
+            finished: false,
+            dry_run,
+            frame: 0,
+        }
+        let caps = terminal.caps_from_env()
+        let runtime = tui.Runtime.new<TuiMsg>(80u16, 24u16, ui.tokens.Theme.Dark, caps, tui.RunConfig { title: "BloodKill cleanup", tick_ms: 160u64 })
+        let wake = terminal.WakeChannel.open()
+        let _ = tui.run(mut runtime, mut state, tui.RunConfig { title: "BloodKill cleanup", tick_ms: 160u64 }, wake, channel, cleanup_draw, cleanup_on, cleanup_event)
+        terminal.WakeChannel.close(move wake)
+        let report = std.tasks.Task.join_ok(move worker)
+        std.sync.Channel.release(move channel)
+        report
+    }
+    std.sync.Sink.release(move sink)
+    report
+}
+

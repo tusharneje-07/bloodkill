@@ -1,0 +1,68 @@
+namespace bloodkill
+
+fn protected_delete(path: str, name: str) -> bool {
+    if path == "/" || path == "." || path == ".." { return true }
+    if name.is_empty() || name == "." || name == ".." || name.contains("/") || !path.ends_with("/${name}") { return true }
+    if path == "/home" || path == "/root" || path.starts_with("/root/") { return true }
+    if path == "/usr" || path.starts_with("/usr/") || path == "/etc" || path.starts_with("/etc/") { return true }
+    if path == "/var" || path.starts_with("/var/") || path == "/run" || path.starts_with("/run/") { return true }
+    if path == "/bin" || path.starts_with("/bin/") || path == "/sbin" || path.starts_with("/sbin/") { return true }
+    if path == "/lib" || path.starts_with("/lib/") || path == "/lib64" || path.starts_with("/lib64/") { return true }
+    if path == "/boot" || path.starts_with("/boot/") || path == "/dev" || path.starts_with("/dev/") { return true }
+    if path == "/proc" || path.starts_with("/proc/") || path == "/sys" || path.starts_with("/sys/") { return true }
+    false
+}
+
+fn same_identity(a: std.sys.Stat, b: std.sys.Stat) -> bool {
+    a.kind == b.kind && a.dev == b.dev && a.inode == b.inode && a.inode_hi == b.inode_hi
+}
+
+fn matches_identity(item: Match, stat: std.sys.Stat) -> bool {
+    stat.kind == .Dir && item.dev == stat.dev && item.inode == stat.inode && item.inode_hi == stat.inode_hi
+}
+
+fn delete_one(item: Match, app: TuiState, dry_run: bool) -> DeleteReport needs { std.sys.Fs, std.tasks.Tasks } {
+    let report = DeleteReport { deleted: 0, would_delete: 0, apparent_bytes: 0, errors: 0 }
+    if protected_delete(item.path, item.name) { report.errors += 1; return report }
+    let before = try { std.sys.Fs.lstat(item.path)? } catch { std.sys.IoError { .. } => { report.errors += 1; return report } }
+    if before.kind != .Dir || !matches_identity(item, before) { report.errors += 1; return report }
+    let check = try { std.sys.Fs.lstat(item.path)? } catch { std.sys.IoError { .. } => { report.errors += 1; return report } }
+    if !same_identity(before, check) { report.errors += 1; return report }
+    let measured = size_dir(item.path, ScanState { matches: Vec.new<Match>(), seen: Set.new<str>(), directories: 0, errors: 0 }, app.one_file_system, app.root_device)
+    report.errors += measured.2.errors
+    if dry_run {
+        report.would_delete += 1
+        report.apparent_bytes += measured.0
+    } else {
+        let removed = try { std.sys.Fs.remove_tree(item.path)?; true } catch { std.sys.IoError { .. } => false }
+        if removed {
+            report.deleted += 1
+            report.apparent_bytes += measured.0
+        } else { report.errors += 1 }
+    }
+    report
+}
+
+fn delete_confirmed(app: TuiState, dry_run: bool, move sink: std.sync.Sink<TuiMsg>) -> DeleteReport needs { std.sys.Fs, std.tasks.Tasks } {
+    defer { std.sync.Sink.release(move sink) }
+    let report = DeleteReport { deleted: 0, would_delete: 0, apparent_bytes: 0, errors: 0 }
+    let total = app.selected.len()
+    let completed: u64 = 0
+    for item in app.matches {
+        if !app.selected.contains(item.path.clone()) { continue }
+        let one = delete_one(item, app, dry_run)
+        report.deleted += one.deleted
+        report.would_delete += one.would_delete
+        report.apparent_bytes += one.apparent_bytes
+        report.errors += one.errors
+        completed += 1
+        let progress = sink.share()
+        let _ = std.sync.Sink.send(progress, TuiMsg.CleanupProgress(completed, total, item.path.clone(), report))
+        std.sync.Sink.release(move progress)
+    }
+    let finish = sink.share()
+    let _ = std.sync.Sink.send(finish, TuiMsg.CleanupFinished(report))
+    std.sync.Sink.release(move finish)
+    report
+}
+

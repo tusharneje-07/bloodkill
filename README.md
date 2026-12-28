@@ -6,34 +6,63 @@ alternative to npkill, with Linux as the initial target.
 
 ## Status
 
-The repository currently contains the verified scanner milestone:
+The current implementation includes:
 
 - recursive discovery of node_modules, venv, and .venv;
 - custom names through --type;
+- parallel root-subtree traversal and concurrent dependency-size walks;
+- live TUI discovery and per-directory size updates while scanning continues;
 - apparent file-size accounting;
 - hard-link de-duplication by (device, inode, inode_hi);
 - no symlink traversal;
 - --full scanning from / with /proc, /sys, and /dev excluded;
 - tabular and JSON output;
-- Blood VM tests for pure scanner helpers.
+- interactive TUI navigation and multi-selection;
+- explicit deletion confirmation with dry-run mode;
+- revalidation of directory type and device/inode identity before removal;
+- automated scanner, TUI-state, and deletion-safety tests;
+- reproducible local discovery comparisons against fd and npkill.
 
-The interactive TUI, safe deletion workflow, parallel traversal, and native
-benchmark suite are subsequent milestones. They are deliberately not claimed
-as complete yet.
+The measurements in BENCHMARKS.md are limited to the workloads and tools
+available on the recorded host. The disk-usage comparison checks apparent
+file-byte totals and identifies tools whose reported totals also include
+directory metadata. Cold-cache runs and HDD comparisons remain open benchmark
+work; BloodKill makes no general speed ranking claim.
 
 ## Build
 
 Blood is pre-alpha and requires the matching toolchain plus Clang 16+:
 
-    curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
-    sh install.sh
-    export PATH="$HOME/.blood/bin:$PATH"
+    ./install.sh
 
 Then:
 
     blood check
-    blood test --engine vm
+make lint
+blood test --engine native
     blood build
+
+## Install on Linux
+
+Run the single installer from a checkout with `./install.sh`. It bootstraps
+the official Blood toolchain when needed, then builds and installs BloodKill to
+`~/.local/bin`. Set `BLOODKILL_INSTALL_DIR` to choose another absolute path.
+Blood requires Clang 16 or newer.
+
+Convenience targets are also available:
+
+    make check
+    make lint
+    make test
+    python3 scripts/test_cli.py --bin "$HOME/.local/bin/bloodkill"
+    python3 scripts/test_tui_cleanup.py --bin "$HOME/.local/bin/bloodkill"
+    make build
+    make fixture
+    make cli PATH_ARG=.tmp/bloodkill-fixture
+    make json PATH_ARG=.tmp/bloodkill-fixture
+    make tui PATH_ARG=.tmp/bloodkill-fixture
+    make dry-run PATH_ARG=.tmp/bloodkill-fixture
+    make clean-fixture
 
 On a host with Clang 16+, run a scan with:
 
@@ -43,24 +72,73 @@ On a host with Clang 16+, run a scan with:
 
     bloodkill --path PATH
     bloodkill --full
+    bloodkill --full --one-file-system
     bloodkill --type node_modules,venv
     bloodkill --include target
+    bloodkill --exclude /path/to/skip
+    bloodkill --threads 8 --no-tui
+    bloodkill --sort size
     bloodkill --json
+    bloodkill --dry-run
+    bloodkill --clear-cache
 
-The current milestone is reporting-only. It never deletes files.
+The default mode opens the TUI. `--json` selects non-interactive JSON output;
+use `--no-tui` for a human-readable report. Paths in result records are
+resolved absolute paths, with control characters escaped by Blood's JSON
+encoder. Each JSON match includes `size_status`: `complete`, `partial`, or
+`skipped` for `--discovery-only`.
+In the TUI, newly discovered rows show `sizing…` until their size walk ends,
+so an in-progress row is not presented as an empty directory. Use arrows or
+j/k to navigate, space to select, d to request deletion,
+`s` to cycle size/path/type sorting, `/` to filter by path/name, and y/n to
+confirm or cancel. --dry-run runs the same confirmation flow but
+does not modify the filesystem.
+
+`--threads N` bounds concurrent root-subtree discovery and dependency-size
+walks in both modes. Omitting it uses Blood's work-stealing task pool. The TUI
+starts its background scan after opening, streams each match from its parallel
+traversal workers, starts that match's size walk immediately, and applies the
+size update while other workers continue discovery. The bounded traversal pool
+keeps concurrent discovery and size work within the configured worker count.
+The header shows elapsed scan time and freezes it when traversal and sizing end.
+Relative exclude paths are resolved from the current working directory.
+The deletion confirmation lists selected paths and uses up/down to scroll them.
+`--one-file-system` skips directory subtrees on a different device than the
+scan root and applies that boundary during size calculation too.
+`--clear-cache` removes only `$HOME/.cache/bloodkill` and exits without
+starting a scan.
+
+Deletion permits configured match names, refuses system-critical parent paths,
+never follows symlinks during scanning, and checks the target's device/inode
+against the identity captured during discovery immediately before remove_tree.
+After confirmation, a cleanup screen shows each target as it is processed,
+including skipped targets and a running apparent-byte total. It stays open on
+the final report; press q, Enter, or Esc to close it. BloodKill also prints the
+deleted and skipped counts after terminal restoration. The apparent-byte
+estimate is measured immediately before cleanup; it is not allocated-block or
+guaranteed physical-reclaim accounting.
 
 ## Size semantics
 
 Reported sizes are apparent byte sizes (stat.len), not allocated blocks.
-Hard-linked files are counted once during each process. Symbolic links are
-reported neither as files nor as traversal targets.
+Hard-linked files are counted once within each dependency directory. Symbolic
+links are reported neither as files nor as traversal targets.
+The TUI Age column shows whole days since the dependency directory's last
+metadata modification time.
+Unreadable directories are skipped and counted in the scan error total.
 
 ## Design notes
+
+BloodKill is split by responsibility across `config.blood`, `scanner.blood`,
+`tui.blood`, and `cleanup.blood`; `main.blood` owns the entry point and tests.
+These files share the `bloodkill` namespace and use Blood's native package
+visibility, so the split adds no imports or runtime dependencies.
 
 The implementation uses Blood's verified std.sys.Fs.list and
 std.sys.Fs.lstat APIs. Low-level getdents64/statx bindings and a native TUI
 are not assumed until their Blood FFI and terminal APIs are validated.
 See BENCHMARKS.md for the measurement policy.
+See RESEARCH.md for the source-backed reference review and design decisions.
 
 ## License
 

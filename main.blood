@@ -1,181 +1,32 @@
 namespace bloodkill
 
-@derive(Show)
-struct Config {
-    root: str
-    names: Vec<str>
-    json: bool
-    full: bool
-}
-
-struct Match {
-    name: str
-    path: str
-    size: u64
-    files: u64
-}
-
-struct ScanState {
-    matches: Vec<Match>
-    seen: Set<str>
-    directories: u64
-    errors: u64
-}
-
-fn defaults() -> Config {
-    let names = Vec.new<str>()
-    names.push("node_modules")
-    names.push("venv")
-    names.push(".venv")
-    Config { root: ".", names, json: false, full: false }
-}
-
-fn usage() -> str {
-    "BloodKill - dependency directory scanner\n\nUsage: bloodkill [options]\n\n  --path PATH       scan PATH (default: .)\n  --full            scan from / (skips /proc, /sys and /dev)\n  --type A,B        replace default names\n  --include A,B     add directory names\n  --json            emit machine-readable JSON\n  --no-tui          use non-interactive output\n  --version         print version\n  --help            show this help\n"
-}
-
-fn split_names(value: str) -> Vec<str> {
-    let names = Vec.new<str>()
-    for item in value.split(",") {
-        let name = item.trim().clone()
-        if !name.is_empty() { names.push(name) }
-    }
-    names
-}
-
-fn parse_args(move args: Vec<str>) -> Config needs { std.sys.Stdio } fails { std.sys.IoError } {
-    let config = defaults()
-    let i: u64 = 0
-    while i < args.len() {
-        let arg = args[i]
-        if arg == "--help" || arg == "-h" {
-            std.sys.Stdio.write_out(usage())?
-            return config
-        }
-        if arg == "--version" {
-            std.sys.Stdio.write_out("bloodkill 0.1.0\n")?
-            return config
-        }
-        if arg == "--json" { config.json = true }
-        else if arg == "--full" { config.full = true; config.root = "/" }
-        else if arg == "--path" {
-            i += 1
-            if i < args.len() { config.root = args[i].clone() }
-            else { std.sys.Stdio.eprintln("bloodkill: --path requires a directory\n") }
-        }
-        else if arg == "--type" {
-            i += 1
-            if i < args.len() { config.names = split_names(args[i].clone()) }
-            else { std.sys.Stdio.eprintln("bloodkill: --type requires a comma-separated list\n") }
-        }
-        else if arg == "--include" {
-            i += 1
-            if i < args.len() { config.names = split_names(args[i].clone()) }
-            else { std.sys.Stdio.eprintln("bloodkill: --include requires a comma-separated list\n") }
-        }
-        else if arg == "--dry-run" || arg == "--no-tui" || arg == "--sort" || arg == "--threads" || arg == "--exclude" {
-            if arg == "--sort" || arg == "--threads" || arg == "--exclude" { i += 1 }
-        }
-        else { std.sys.Stdio.eprintln("bloodkill: unknown option '$arg'\n") }
-        i += 1
-    }
-    config
-}
-
-fn should_skip(path: str, full: bool) -> bool {
-    if !full { return false }
-    path == "/proc" || path.starts_with("/proc/") || path == "/sys" || path.starts_with("/sys/") || path == "/dev" || path.starts_with("/dev/")
-}
-
-fn file_key(stat: std.sys.Stat) -> str {
-    "${stat.dev}:${stat.inode}:${stat.inode_hi}"
-}
-
-fn list_or_empty(path: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } {
-    try { std.sys.Fs.list(path)? } catch { _ => Vec.new<std.sys.DirEntry>() }
-}
-
-fn stat_or_none(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } {
-    try { .Some(std.sys.Fs.lstat(path)?) } catch { _ => .None }
-}
-
-fn size_dir(path: str, move state: ScanState) -> (u64, u64, ScanState) needs { std.sys.Fs } {
-    let entries = list_or_empty(path)
-    let total: u64 = 0
-    let files: u64 = 0
-    for entry in entries {
-        let child = std.path.join(path, entry.name)
-        let .Some(stat) = stat_or_none(child) else { state.errors += 1; continue }
-        if stat.kind == .Symlink { continue }
-        if stat.kind == .File {
-            let key = file_key(stat)
-            if !state.seen.contains(key) { state.seen.insert(key); total += stat.len; files += 1 }
-        }
-        else if stat.kind == .Dir {
-            let nested = size_dir(child, move state)
-            total += nested.0
-            files += nested.1
-            state = nested.2
-        }
-    }
-    (total, files, state)
-}
-
-fn scan(path: str, move state: ScanState, config: Config) -> ScanState needs { std.sys.Fs } {
-    if should_skip(path, config.full) { return state }
-    let entries = list_or_empty(path)
-    state.directories += 1
-    for entry in entries {
-        let child = std.path.join(path, entry.name)
-        if entry.kind != .Dir { continue }
-        if should_skip(child, config.full) { continue }
-        if config.names.contains(entry.name) {
-            let measured = size_dir(child, move state)
-            state = measured.2
-            state.matches.push(Match { name: entry.name.clone(), path: child, size: measured.0, files: measured.1 })
-            continue
-        }
-        state = scan(child, move state, config)
-    }
-    state
-}
-
-fn human_size(size: u64) -> str {
-    if size < 1024 { return "${size} B" }
-    if size < 1024 * 1024 { return "${size / 1024} KB" }
-    if size < 1024 * 1024 * 1024 { return "${size / (1024 * 1024)} MB" }
-    "${size / (1024 * 1024 * 1024)} GB"
-}
-
-fn json_escape(value: str) -> str {
-    value.replace("\\", "\\\\").replace("\"", "\\\"")
-}
-
-fn output(state: ScanState, config: Config) needs { std.sys.Stdio } fails { std.sys.IoError } {
-    if config.json {
-        let out = "{\"directories_scanned\":${state.directories},\"errors\":${state.errors},\"matches\":["
-        let first = true
-        for item in state.matches {
-            if !first { out.push(",") }
-            first = false
-            out.push("{\"name\":\"${json_escape(item.name)}\",\"path\":\"${json_escape(item.path)}\",\"size\":${item.size},\"files\":${item.files}}")
-        }
-        out.push("]}\n")
-        std.sys.Stdio.write_out(out)?
-        return
-    }
-    std.sys.Stdio.write_out("BLOODKILL\nDirectories scanned: ${state.directories}  Matches: ${state.matches.len()}  Errors: ${state.errors}\n\nTYPE\tSIZE\tPATH\n")?
-    for item in state.matches {
-        std.sys.Stdio.write_out("${item.name}\t${human_size(item.size)}\t${item.path}\n")?
-    }
-}
-
-pub fn main() needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
-    provide { std.sys.Host } {
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError } {
+        provide { std.sys.Host, std.tasks.PoolTasks, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.os.Libc, std.os.ExitCleanup } {
         let config = parse_args(std.os.args())?
-        let initial = ScanState { matches: Vec.new<Match>(), seen: Set.new<str>(), directories: 0, errors: 0 }
-        let state = scan(config.root, move initial, config)
-        output(state, config)?
+        if config.clear_cache {
+            if std.sys.Env.var("HOME") is .Some(home) {
+                let cache = std.path.join(home, ".cache/bloodkill")
+                if std.sys.Fs.exists(cache)? { std.sys.Fs.remove_tree(cache)? }
+                std.sys.Stdio.write_out("BloodKill cache cleared.\n")?
+            } else { std.sys.Stdio.eprintln("bloodkill: HOME is not set; no cache cleared\n") }
+            return
+        }
+        let config = resolve_paths(move config)?
+        if config.no_tui {
+            let state = scan_parallel(config.root, mut config)
+            sort_matches(mut state.matches, config.sort)
+            output(state, config)?
+        } else {
+            let app = run_tui(config, config.dry_run)
+            if app.confirmed {
+                let report = run_cleanup_tui(app, config.dry_run)
+                if config.dry_run {
+                    std.sys.Stdio.write_out("dry-run: ${report.would_delete} directories, ${human_size(report.apparent_bytes)} apparent bytes would be removed; ${report.errors} skipped\n")?
+                } else {
+                    std.sys.Stdio.write_out("cleanup: deleted ${report.deleted} directories, ${human_size(report.apparent_bytes)} apparent bytes removed; ${report.errors} skipped\n")?
+                }
+            }
+        }
     }
 }
 
@@ -193,10 +44,150 @@ test "custom directory names" {
     assert names.contains("dist")
 }
 
+test "include preserves default names and exclusion matches descendants only" {
+    let config = defaults()
+    let extra = split_names("target,dist")
+    for name in extra { if !config.names.contains(name.clone()) { config.names.push(name.clone()) } }
+    assert config.names.contains("node_modules")
+    assert config.names.contains("target")
+    config.excludes.push("/work/skip")
+    assert excluded("/work/skip", config)
+    assert excluded("/work/skip/project", config)
+    assert !excluded("/work/skipper", config)
+}
+
+test "TUI filter keeps stable references to streamed match records" {
+    let matches: Vec<Match> = [
+        Match { name: "node_modules", path: "/repo/alpha/node_modules", size: 10, files: 1, age_days: 0, dev: 0, inode: 0, inode_hi: 0 },
+        Match { name: ".venv", path: "/repo/beta/.venv", size: 20, files: 2, age_days: 0, dev: 0, inode: 0, inode_hi: 0 },
+    ]
+    let app = TuiState { matches, selected: Set.new<str>(), cursor: 0, confirm: false, confirm_offset: 0, confirmed: false, dry_run: false, frame: 0, directories_scanned: 2, errors: 0, scan_finished: false, sort: "size", filter: "beta", searching: true, sort_dirty: false, one_file_system: false, root_device: 0 }
+    let visible = visible_indices(app)
+    assert visible.len() == 1
+    assert app.matches[visible[0]].name == ".venv"
+}
+
+test "TUI aggregates additive progress from parallel scan workers" {
+    let app = TuiState { matches: Vec.new<Match>(), selected: Set.new<str>(), cursor: 0, confirm: false, confirm_offset: 0, confirmed: false, dry_run: false, frame: 0, directories_scanned: 9, errors: 2, scan_finished: false, sort: "size", filter: "", searching: false, sort_dirty: false, one_file_system: false, root_device: 0 }
+    let _ = tui_on(mut app, TuiMsg.Progress(128, 0))
+    let _ = tui_on(mut app, TuiMsg.Subtree(Vec.new<Match>(), 0, 3))
+    assert app.directories_scanned == 137
+    assert app.errors == 5
+}
+
+test "TUI marks scanning complete when its worker reports Finished" {
+    let app = TuiState { matches: Vec.new<Match>(), selected: Set.new<str>(), cursor: 0, confirm: false, confirm_offset: 0, confirmed: false, dry_run: false, frame: 0, directories_scanned: 0, errors: 0, scan_finished: false, sort: "size", filter: "", searching: false, sort_dirty: false, one_file_system: false, root_device: 0 }
+    let _ = tui_on(mut app, TuiMsg.Elapsed(900))
+    assert app.elapsed_ms == 900
+    let _ = tui_on(mut app, TuiMsg.Finished(7, 1, 1342))
+    assert app.scan_finished
+    assert app.directories_scanned == 7
+    assert app.errors == 1
+    assert app.elapsed_ms == 1342
+    let _ = tui_on(mut app, TuiMsg.Elapsed(6000))
+    assert app.elapsed_ms == 1342
+}
+
+test "delete confirmation exposes selected paths as scrollable pages" {
+    let matches: Vec<Match> = [
+        Match { name: "node_modules", path: "/repo/alpha/node_modules", size: 10, files: 1, age_days: 0, dev: 0, inode: 0, inode_hi: 0 },
+        Match { name: "venv", path: "/repo/beta/venv", size: 20, files: 2, age_days: 0, dev: 0, inode: 0, inode_hi: 0 },
+        Match { name: ".venv", path: "/repo/gamma/.venv", size: 30, files: 3, age_days: 0, dev: 0, inode: 0, inode_hi: 0 },
+    ]
+    let selected = Set.new<str>()
+    selected.insert("/repo/alpha/node_modules")
+    selected.insert("/repo/beta/venv")
+    selected.insert("/repo/gamma/.venv")
+    let app = TuiState { matches, selected, cursor: 0, confirm: true, confirm_offset: 0, confirmed: false, dry_run: false, frame: 0, directories_scanned: 3, errors: 0, scan_finished: true, sort: "path", filter: "", searching: false, sort_dirty: false, one_file_system: false, root_device: 0 }
+    let first_page = confirmation_paths(app, 0, 2)
+    assert first_page.len() == 2
+    assert first_page[0] == "/repo/alpha/node_modules"
+    assert first_page[1] == "/repo/beta/venv"
+    let second_page = confirmation_paths(app, 1, 2)
+    assert second_page.len() == 2
+    assert second_page[0] == "/repo/beta/venv"
+    assert second_page[1] == "/repo/gamma/.venv"
+}
+
+test "TUI applies parallel size updates to streamed rows" {
+    let matches: Vec<Match> = [Match { name: "node_modules", path: "/repo/node_modules", size: 0, files: 0, age_days: 2, dev: 0, inode: 0, inode_hi: 0, size_status: .Pending }]
+    let app = TuiState { matches, selected: Set.new<str>(), cursor: 0, confirm: false, confirm_offset: 0, confirmed: false, dry_run: false, frame: 0, directories_scanned: 1, errors: 0, scan_finished: false, sort: "size", filter: "", searching: false, sort_dirty: false, one_file_system: false, root_device: 0 }
+    assert display_size(app.matches[0]) == "sizing…"
+    let updated = Match { name: "node_modules", path: "/repo/node_modules", size: 8192, files: 4, age_days: 2, dev: 0, inode: 0, inode_hi: 0, size_status: .Complete }
+    let _ = tui_on(mut app, TuiMsg.SizedBatch([updated], 0))
+    assert app.matches[0].size == 8192
+    assert app.matches[0].files == 4
+    assert app.matches[0].size_status is .Complete
+    assert display_size(app.matches[0]) == "8 KB"
+}
+
+test "size result labels distinguish partial and unmeasured totals" {
+    let partial = Match { name: "venv", path: "/repo/venv", size: 128, files: 2, age_days: 0, dev: 0, inode: 0, inode_hi: 0, size_status: .Partial }
+    let omitted = Match { name: ".venv", path: "/repo/.venv", size: 0, files: 0, age_days: 0, dev: 0, inode: 0, inode_hi: 0, size_status: .Omitted }
+    assert display_size(partial) == "~128 B"
+    assert display_size(omitted) == "not measured"
+    assert size_status_text(.Omitted) == "skipped"
+}
+
+test "cleanup TUI tracks each selected directory and keeps its final report" {
+    let state = CleanupState {
+        completed: 0,
+        total: 2,
+        current_path: "",
+        report: DeleteReport { deleted: 0, would_delete: 0, apparent_bytes: 0, errors: 0 },
+        finished: false,
+        dry_run: false,
+        frame: 0,
+    }
+    let progress = DeleteReport { deleted: 1, would_delete: 0, apparent_bytes: 4096, errors: 0 }
+    let _ = cleanup_on(mut state, TuiMsg.CleanupProgress(1, 2, "/project/a/node_modules", progress))
+    assert state.completed == 1
+    assert state.current_path == "/project/a/node_modules"
+    assert state.report.apparent_bytes == 4096
+    let finished = DeleteReport { deleted: 2, would_delete: 0, apparent_bytes: 8192, errors: 1 }
+    let _ = cleanup_on(mut state, TuiMsg.CleanupFinished(finished))
+    assert state.finished
+    assert state.completed == 2
+    assert state.report.errors == 1
+}
+
 test "human size formatting" {
     assert human_size(512) == "512 B"
     assert human_size(2048) == "2 KB"
     assert human_size(2 * 1024 * 1024) == "2 MB"
+    assert elapsed_text(1342) == "1.3s"
+}
+
+test "scanner streams discoverable directory sizes without following children out of scope" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("/fixture/node_modules/pkg")?
+        std.sys.Fs.write("/fixture/node_modules/pkg/a", b"hello")?
+        std.sys.Fs.write("/fixture/node_modules/pkg/b", b"123")?
+        std.sys.Fs.make_dir_all("/fixture/node_modules/nested/node_modules/pkg")?
+        std.sys.Fs.write("/fixture/node_modules/nested/node_modules/pkg/c", b"4567")?
+        std.sys.Fs.make_dir_all("/fixture/venv")?
+        std.sys.Fs.make_dir_all("/fixture/.venv")?
+        std.sys.Fs.write("/fixture/.venv/данные", b"xy")?
+        let config = defaults()
+        let initial = ScanState { matches: Vec.new<Match>(), seen: Set.new<str>(), directories: 0, errors: 0 }
+        let state = scan("/fixture", move initial, config)
+        assert state.matches.len() == 3
+        let total: u64 = 0
+        let empty_found = false
+        let node_modules_found = false
+        for item in state.matches {
+            total += item.size
+            if item.name == "venv" { empty_found = item.size == 0 && item.files == 0 }
+            if item.name == "node_modules" { node_modules_found = true; assert item.size == 12 && item.files == 3 }
+        }
+        assert total == 14
+        assert empty_found
+        assert node_modules_found
+        config.discovery_only = true
+        let discovery = scan("/fixture", ScanState { matches: Vec.new<Match>(), seen: Set.new<str>(), directories: 0, errors: 0 }, config)
+        assert discovery.matches.len() == 3
+        for item in discovery.matches { assert item.size == 0 && item.files == 0 && item.size_status is .Omitted }
+    }
 }
 
 test "full scan virtual filesystem exclusions" {
@@ -205,4 +196,261 @@ test "full scan virtual filesystem exclusions" {
     assert should_skip("/dev/null", true)
     assert !should_skip("/home", true)
     assert !should_skip("/proc", false)
+}
+
+test "one-file-system policy allows only the starting device" {
+    let config = defaults()
+    assert device_allowed(91, config)
+    config.one_file_system = true
+    config.root_device = 12
+    assert device_allowed(12, config)
+    assert !device_allowed(13, config)
+}
+
+test "unreadable scan paths are counted and do not abort scanning" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        let result = scan("/missing", ScanState { matches: Vec.new<Match>(), seen: Set.new<str>(), directories: 0, errors: 0 }, defaults())
+        assert result.matches.is_empty()
+        assert result.directories == 1
+        assert result.errors == 1
+    }
+}
+
+test "scanner ignores symbolic links during discovery and size walks" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("/fixture/node_modules/pkg")?
+        std.sys.Fs.write("/fixture/node_modules/pkg/real", b"abc")?
+        std.sys.Fs.make_dir_all("/fixture/outside/node_modules/pkg")?
+        std.sys.Fs.write("/fixture/outside/node_modules/pkg/hidden", b"a much larger linked payload")?
+        std.sys.Fs.symlink("/fixture/outside", "/fixture/alias")?
+        std.sys.Fs.symlink("/fixture/outside", "/fixture/node_modules/external")?
+        let config = defaults()
+        config.excludes.push("/fixture/outside")
+        let result = scan("/fixture", ScanState { matches: Vec.new<Match>(), seen: Set.new<str>(), directories: 0, errors: 0 }, config)
+        assert result.matches.len() == 1
+        assert result.matches[0].path == "/fixture/node_modules"
+        assert result.matches[0].size == 3
+    }
+}
+
+@target(os: "linux")
+test "hard-linked files are counted once within a dependency directory" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let temp = std.test.TempDir.new()?
+        let root = temp.path()
+        defer { std.test.TempDir.close_quiet(move temp) }
+        let dependency = std.path.join(root, "node_modules")
+        let package = std.path.join(dependency, "pkg")
+        let source = std.path.join(package, "first")
+        let alias = std.path.join(package, "second")
+        std.sys.Fs.make_dir_all(package)?
+        std.sys.Fs.write(source, b"payload")?
+        std.sys.Fs.link_os(std.path.OsPath.from_str(source), std.path.OsPath.from_str(alias))?
+    let measured = size_dir(dependency, ScanState { matches: Vec.new<Match>(), seen: Set.new<str>(), directories: 0, errors: 0 }, false, 0)
+        assert measured.0 == 7
+        assert measured.1 == 1
+    }
+}
+
+test "parallel size calculation preserves matches and exact per-directory sizes" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("/fixture/one/node_modules/pkg")?
+        std.sys.Fs.write("/fixture/one/node_modules/pkg/a", b"12345")?
+        std.sys.Fs.make_dir_all("/fixture/two/venv")?
+        std.sys.Fs.write("/fixture/two/venv/b", b"123")?
+        std.sys.Fs.make_dir_all("/fixture/three/.venv")?
+        let config = defaults()
+        config.threads = 2
+        let result = scan_parallel("/fixture", mut config)
+        assert result.matches.len() == 3
+        assert result.directories == 4
+        let total: u64 = 0
+        let empty = false
+        for item in result.matches {
+            total += item.size
+            if item.name == "node_modules" { assert item.size == 5 && item.files == 1 }
+            if item.name == "venv" { assert item.size == 3 && item.files == 1 }
+            if item.name == ".venv" { empty = item.size == 0 && item.files == 0 }
+        }
+        assert total == 8
+        assert empty
+        config.threads = 0
+        let pooled = scan_parallel("/fixture", mut config)
+        assert pooled.matches.len() == 3
+        let pool_total: u64 = 0
+        for item in pooled.matches { pool_total += item.size }
+        assert pool_total == total
+    }
+}
+
+test "live parallel discovery streams complete match state" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("/fixture/one/node_modules/pkg")?
+        std.sys.Fs.make_dir_all("/fixture/two/venv")?
+        std.sys.Fs.make_dir_all("/fixture/three/.venv")?
+        let channel = std.sync.Channel.new<TuiMsg>(16u64)
+        let sink = channel.sink()
+        let config = defaults()
+        config.threads = 1
+        let state = scan_live_parallel("/fixture", config, sink.share())
+        assert state.matches.len() == 3
+        assert state.directories == 4
+        for item in state.matches { assert item.size_status is .Complete }
+        let streamed: u64 = 0
+        let size_events: u64 = 0
+        let size_seen = false
+        let discovery_after_size = false
+        loop {
+            match channel.try_recv() {
+                .Ok(message) => match move message {
+                    TuiMsg.Subtree(items, _, _) => {
+                        if !items.is_empty() && size_seen { discovery_after_size = true }
+                        streamed += items.len()
+                    },
+                    TuiMsg.SizedBatch(items, _) => {
+                        if !items.is_empty() { size_seen = true }
+                        size_events += items.len()
+                    },
+                    _ => (),
+                },
+                .Err(_) => break,
+            }
+        }
+        assert streamed == 3
+        assert size_events == 3
+        assert discovery_after_size
+        std.sync.Sink.release(move sink)
+        std.sync.Channel.release(move channel)
+    }
+}
+
+test "deletion guard protects parents and custom names" {
+    assert protected_delete("/", "node_modules")
+    assert protected_delete("/home", "node_modules")
+    assert protected_delete("/usr/local/node_modules", "node_modules")
+    assert protected_delete("/var/cache/venv", "venv")
+    assert !protected_delete("/tmp/project/target", "target")
+    assert protected_delete("/tmp/project/not-target", "target")
+    assert !protected_delete("/tmp/project/node_modules", "node_modules")
+}
+
+test "deletion identity must match the scanned directory" {
+    let expected = std.sys.Stat { kind: .Dir, len: 0, modified: std.time.Timestamp { ns: 0 }, dev: 7, inode: 42, inode_hi: 0 }
+    let replacement = std.sys.Stat { kind: .Dir, len: 0, modified: std.time.Timestamp { ns: 0 }, dev: 7, inode: 43, inode_hi: 0 }
+    let item = Match { name: "node_modules", path: "/tmp/project/node_modules", size: 0, files: 0, age_days: 0, dev: 7, inode: 42, inode_hi: 0 }
+    assert matches_identity(item, expected)
+    assert !matches_identity(item, replacement)
+}
+
+test "dry-run preserves selected directories and confirmed deletion removes selected custom targets" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("/fixture/project/node_modules")?
+        std.sys.Fs.make_dir_all("/fixture/project/target")?
+        std.sys.Fs.make_dir_all("/fixture/project/keep")?
+        std.sys.Fs.write("/fixture/project/node_modules/pkg", b"1234567")?
+        std.sys.Fs.write("/fixture/project/target/file", b"abc")?
+        let matches: Vec<Match> = [
+            Match { name: "node_modules", path: "/fixture/project/node_modules", size: 0, files: 0, age_days: 0, dev: std.sys.Fs.lstat("/fixture/project/node_modules")?.dev, inode: std.sys.Fs.lstat("/fixture/project/node_modules")?.inode, inode_hi: std.sys.Fs.lstat("/fixture/project/node_modules")?.inode_hi },
+            Match { name: "target", path: "/fixture/project/target", size: 0, files: 0, age_days: 0, dev: std.sys.Fs.lstat("/fixture/project/target")?.dev, inode: std.sys.Fs.lstat("/fixture/project/target")?.inode, inode_hi: std.sys.Fs.lstat("/fixture/project/target")?.inode_hi },
+            Match { name: "node_modules", path: "/usr/node_modules", size: 0, files: 0, age_days: 0, dev: 0, inode: 0, inode_hi: 0 },
+        ]
+        let selected = Set.new<str>()
+        selected.insert("/fixture/project/node_modules")
+        selected.insert("/fixture/project/target")
+        selected.insert("/usr/node_modules")
+        let dry_app = TuiState { matches, selected, cursor: 0, confirm: true, confirm_offset: 0, confirmed: true, dry_run: true, frame: 0, directories_scanned: 3, errors: 0, scan_finished: true, sort: "size", filter: "", searching: false, sort_dirty: false, one_file_system: false, root_device: 0 }
+        let dry_channel = std.sync.Channel.new<TuiMsg>(16u64)
+        let dry_sink = dry_channel.sink()
+        defer { std.sync.Sink.release(move dry_sink); std.sync.Channel.release(move dry_channel) }
+        let dry_report = delete_confirmed(dry_app, true, dry_sink.share())
+        let progress_events: u64 = 0
+        let finished_event = false
+        loop {
+            match dry_channel.try_recv() {
+                .Ok(message) => match move message {
+                    TuiMsg.CleanupProgress(_, _, _, _) => progress_events += 1,
+                    TuiMsg.CleanupFinished(report) => finished_event = report.would_delete == 2,
+                    _ => (),
+                },
+                .Err(_) => break,
+            }
+        }
+        assert progress_events == 3
+        assert finished_event
+        assert dry_report.would_delete == 2
+        assert dry_report.apparent_bytes == 10
+        assert dry_report.errors == 1
+        assert std.sys.Fs.exists("/fixture/project/node_modules")?
+        assert std.sys.Fs.exists("/fixture/project/target")?
+        let matches: Vec<Match> = [
+            Match { name: "node_modules", path: "/fixture/project/node_modules", size: 0, files: 0, age_days: 0, dev: std.sys.Fs.lstat("/fixture/project/node_modules")?.dev, inode: std.sys.Fs.lstat("/fixture/project/node_modules")?.inode, inode_hi: std.sys.Fs.lstat("/fixture/project/node_modules")?.inode_hi },
+            Match { name: "target", path: "/fixture/project/target", size: 0, files: 0, age_days: 0, dev: std.sys.Fs.lstat("/fixture/project/target")?.dev, inode: std.sys.Fs.lstat("/fixture/project/target")?.inode, inode_hi: std.sys.Fs.lstat("/fixture/project/target")?.inode_hi },
+            Match { name: "node_modules", path: "/usr/node_modules", size: 0, files: 0, age_days: 0, dev: 0, inode: 0, inode_hi: 0 },
+        ]
+        let selected = Set.new<str>()
+        selected.insert("/fixture/project/node_modules")
+        selected.insert("/fixture/project/target")
+        selected.insert("/usr/node_modules")
+        let app = TuiState { matches, selected, cursor: 0, confirm: true, confirm_offset: 0, confirmed: true, dry_run: false, frame: 0, directories_scanned: 3, errors: 0, scan_finished: true, sort: "size", filter: "", searching: false, sort_dirty: false, one_file_system: false, root_device: 0 }
+        let channel = std.sync.Channel.new<TuiMsg>(16u64)
+        let sink = channel.sink()
+        defer { std.sync.Sink.release(move sink); std.sync.Channel.release(move channel) }
+        let report = delete_confirmed(app, false, sink.share())
+        assert report.deleted == 2
+        assert report.apparent_bytes == 10
+        assert report.errors == 1
+        assert !std.sys.Fs.exists("/fixture/project/node_modules")?
+        assert !std.sys.Fs.exists("/fixture/project/target")?
+        assert std.sys.Fs.exists("/fixture/project/keep")?
+    }
+}
+
+test "confirmed deletion refuses a directory replaced after discovery" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("/fixture/project/node_modules")?
+        let scanned = std.sys.Fs.lstat("/fixture/project/node_modules")?
+        std.sys.Fs.remove_tree("/fixture/project/node_modules")?
+        std.sys.Fs.make_dir_all("/fixture/project/node_modules")?
+        let replacement = std.sys.Fs.lstat("/fixture/project/node_modules")?
+        assert !same_identity(scanned, replacement)
+        let matches: Vec<Match> = [Match { name: "node_modules", path: "/fixture/project/node_modules", size: 0, files: 0, age_days: 0, dev: scanned.dev, inode: scanned.inode, inode_hi: scanned.inode_hi }]
+        let selected = Set.new<str>()
+        selected.insert("/fixture/project/node_modules")
+        let app = TuiState { matches, selected, cursor: 0, confirm: true, confirm_offset: 0, confirmed: true, dry_run: false, frame: 0, directories_scanned: 1, errors: 0, scan_finished: true, sort: "size", filter: "", searching: false, sort_dirty: false, one_file_system: false, root_device: 0 }
+        let channel = std.sync.Channel.new<TuiMsg>(16u64)
+        let sink = channel.sink()
+        defer { std.sync.Sink.release(move sink); std.sync.Channel.release(move channel) }
+        let report = delete_confirmed(app, false, sink.share())
+        assert report.deleted == 0
+        assert report.errors == 1
+        assert std.sys.Fs.exists("/fixture/project/node_modules")?
+    }
+}
+
+@target(os: "linux")
+test "confirmed deletion unlinks internal symlinks without removing their targets" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let temp = std.test.TempDir.new()?
+        let root = temp.path()
+        defer { std.test.TempDir.close_quiet(move temp) }
+        let dependency = std.path.join(root, "node_modules")
+        let external = std.path.join(root, "external")
+        std.sys.Fs.make_dir_all(dependency)?
+        std.sys.Fs.make_dir_all(external)?
+        std.sys.Fs.write(std.path.join(external, "keep"), b"outside the selected dependency tree")?
+        std.sys.Fs.symlink(external, std.path.join(dependency, "external"))?
+        let metadata = std.sys.Fs.lstat(dependency)?
+        let matches: Vec<Match> = [Match { name: "node_modules", path: dependency.clone(), size: 0, files: 0, age_days: 0, dev: metadata.dev, inode: metadata.inode, inode_hi: metadata.inode_hi }]
+        let selected = Set.new<str>()
+        selected.insert(dependency.clone())
+        let app = TuiState { matches, selected, cursor: 0, confirm: true, confirm_offset: 0, confirmed: true, dry_run: false, frame: 0, directories_scanned: 1, errors: 0, scan_finished: true, sort: "size", filter: "", searching: false, sort_dirty: false, one_file_system: false, root_device: 0 }
+        let channel = std.sync.Channel.new<TuiMsg>(16u64)
+        let sink = channel.sink()
+        defer { std.sync.Sink.release(move sink); std.sync.Channel.release(move channel) }
+        let report = delete_confirmed(app, false, sink.share())
+        assert report.deleted == 1
+        assert report.errors == 0
+        assert !std.sys.Fs.exists(dependency)?
+        assert std.sys.Fs.exists(std.path.join(external, "keep"))?
+    }
 }

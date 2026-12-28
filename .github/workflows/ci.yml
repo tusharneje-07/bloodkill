@@ -1,0 +1,55 @@
+name: Blood
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install native build tools
+        run: sudo apt-get update && sudo apt-get install -y clang
+      - name: Install Blood toolchain and BloodKill
+        run: |
+          ./install.sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Blood checks
+        run: |
+          blood check
+          blood test --engine native
+          blood lint main.blood config.blood scanner.blood tui.blood cleanup.blood
+          blood build --release -o /tmp/bloodkill-ci
+      - name: Verify live TUI cancellation
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"]) / "bloodkill-tui-fixture"
+          for i in range(1500):
+              target = root / f"project-{i:04d}" / "node_modules" / "pkg"
+              target.mkdir(parents=True, exist_ok=True)
+              (target / "payload.bin").write_bytes(b"x" * 4096)
+          PY
+          python3 scripts/bench_tui.py "$RUNNER_TEMP/bloodkill-tui-fixture" -n 1 --bin /tmp/bloodkill-ci --quit-after-first
+      - name: Verify live TUI resizing
+        run: python3 scripts/bench_tui.py "$RUNNER_TEMP/bloodkill-tui-fixture" -n 1 --bin /tmp/bloodkill-ci --resize-after-first
+      - name: Verify CLI validation and JSON output
+        run: python3 scripts/test_cli.py --bin /tmp/bloodkill-ci
+      - name: Verify confirmed TUI cleanup progress
+        run: python3 scripts/test_tui_cleanup.py --bin /tmp/bloodkill-ci
+      - name: Verify TUI cleanup dry-run safety
+        run: python3 scripts/test_tui_cleanup.py --dry-run --bin /tmp/bloodkill-ci
+      - name: Verify benchmark resource capture
+        run: python3 scripts/bench.py "$RUNNER_TEMP/bloodkill-tui-fixture" -n 1 --bin /tmp/bloodkill-ci --mode discovery
+      - name: Verify binary
+        run: bloodkill --version

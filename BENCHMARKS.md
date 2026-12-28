@@ -1,12 +1,368 @@
 # Benchmarks
 
-No performance claims are published yet.
+## Local scanner measurements
 
-The benchmark suite will compare equivalent discovery and size-calculation
-workloads against npkill, fd, dust, gdu, dua-cli, and ncdu. Each run will
-record tool version, kernel, filesystem, cache state, workload manifest, wall
-time, time to first result, peak RSS, CPU time, and binary size.
+Measured on 2026-12-27 from a release executable built with Blood 0.0.24.
+All runs used warm local filesystem caches on Linux x86_64, kernel
+7.3.6-300.fc45, an NTFS3 filesystem on `/dev/nvme0n1p4`. These are local
+workload measurements, not comparisons with other tools.
 
-The current implementation uses Blood std.sys.Fs.list and lstat. A low-level
-getdents64 implementation will only be evaluated after a verified Blood FFI
-binding exists. Results will be measured, not estimated.
+The small fixture contains 100 projects, 100 dependency directories, and
+1,000 4 KiB files (301 traversed directories). Seven runs were measured for
+each row:
+
+| Mode | Worker setting | Median wall time |
+|---|---:|---:|
+| Discovery only | Blood pool width | 1.88 ms |
+| Discovery only | 1 | 2.35 ms |
+| Discovery only | 4 | 1.94 ms |
+| Discovery + size | Blood pool width | 2.21 ms |
+| Discovery + size | 1 | 3.54 ms |
+| Discovery + size | 4 | 2.61 ms |
+
+The larger fixture contains 40 projects, 40 `node_modules` directories, and
+4,000 4 KiB files (41 traversed directories). Five runs were measured for
+each row:
+
+| Mode | Worker setting | Median wall time |
+|---|---:|---:|
+| Discovery only | Blood pool width | 1.53 ms |
+| Discovery only | 1 | 1.10 ms |
+| Discovery only | 4 | 1.53 ms |
+| Discovery + size | Blood pool width | 3.54 ms |
+| Discovery + size | 1 | 7.03 ms |
+| Discovery + size | 4 | 3.23 ms |
+
+The benchmark controls both root-subtree discovery and size work. These shallow
+fixtures have most matches directly under the root, so parallel discovery has
+little subtree work to distribute. A deep fixture below measured a substantial
+discovery improvement. One representative deep-fixture run used 3,036 KiB
+maximum RSS, 0.20 s system CPU time, 0.02 s user CPU time, and 1,614% CPU as
+reported by `/usr/bin/time -v`; short-run timing resolution is coarse. The
+parallel-discovery release binary was 1,321,496 bytes.
+
+### Discovery-only comparison with `fd` and npkill
+
+Seven warm-cache runs on 2026-12-28 used the deep fixture above on Linux
+x86_64 (kernel 7.3.11-300.fc45). BloodKill was 0.1.0, `fd` was 10.5.2, and
+npkill was 1.0.0 under Node v26.15.1. All three
+searched the same root for `node_modules`, `venv`, and `.venv`; BloodKill used
+`--discovery-only`, `fd` used hidden no-ignore directory matching, and npkill
+used `--no-stats --json-stream --no-ignore-default`.
+The benchmark harness compared the exact canonical path sets from all three
+tools; each returned the same 64 paths. Timings include executable startup as
+well as the discovery scan. Median process-to-exit times were 14.45 ms for
+BloodKill, 18.18 ms for `fd`, and 200.27 ms for npkill on this fixture. This
+result is limited to this machine, workload, and tool versions; it does not
+establish a general performance ranking.
+
+The npkill 1.0.0 walker explores depth-first in 10 ms slices and shares queued
+directories with idle workers. Its worker reports allocated blocks when the
+platform provides them (`blocks * 512`), while BloodKill reports apparent
+file lengths and de-duplicates hard links. Size-inclusive timings are
+therefore omitted because the reported quantities are not equivalent.
+
+- BloodKill: 0.014849, 0.014907, 0.013838, 0.014062, 0.014468, 0.014314, 0.014448
+- fd: 0.017324, 0.021186, 0.016961, 0.018181, 0.017482, 0.019115, 0.020081
+- npkill 1.0.0: 0.201826, 0.193687, 0.197479, 0.198704, 0.205467, 0.200270, 0.207016
+
+### BloodKill resource telemetry
+
+On 2026-12-28, the deep fixture (21,889 traversed directories, 64 matches)
+was measured with three warm-cache runs of `scripts/bench.py` and GNU
+`/usr/bin/time`. This records process wall time, user/system CPU time, and peak
+RSS for BloodKill. Derived throughput is the directory count divided by the
+median process wall time.
+
+| Mode | Median wall | Median user CPU | Median system CPU | Median peak RSS | Median aggregate CPU | Directories/second |
+|---|---:|---:|---:|---:|---:|---:|
+| Discovery only | 15.66 ms | 0.04 s | 0.18 s | 3,044 KiB | 1,318% | 1.40 million |
+| Discovery + size | 17.81 ms | 0.03 s | 0.18 s | 3,044 KiB | 1,178% | 1.23 million |
+
+Aggregate CPU can exceed 100% because the scan uses multiple workers. GNU
+`time` reports CPU time in hundredths of a second, so these short-run CPU and
+utilization values are coarse. The wall-time values include process startup
+and the `time` wrapper; they are a separate three-run sample from the
+seven-run discovery comparison above.
+
+### Apparent-size traversal against disk-usage tools
+
+Five warm-cache runs on 2026-12-28 used the same dependency-only tree on
+Linux x86_64 (kernel 7.3.11-300.fc45) over NTFS3 on `/dev/nvme0n1p4`. The tree
+contained 64 `node_modules` directories, 8,192 regular files, and exactly
+33,554,432 apparent file bytes. There were no symlinks or hard links. The
+fixture's project wrappers contained no other entries, so every tool traversed
+the same descendants. BloodKill used its default work-stealing pool. Times
+include process startup and output formatting. Peak RSS is from GNU `time`.
+
+| Tool | Version | Median wall | Median user CPU | Median system CPU | Median peak RSS | Reported bytes | File-byte total matches? |
+|---|---|---:|---:|---:|---:|---:|:---:|
+| BloodKill | 0.1.0 | 5.99 ms | 0.00 s | 0.04 s | 3,048 KiB | 33,554,432 | yes |
+| dust | 1.2.8 | 31.84 ms | 0.03 s | 0.06 s | 10,248 KiB | 35,926,016 | no |
+| gdu | built from v6.0.0 tag (reports `development`) | 12.60 ms | 0.02 s | 0.07 s | 22,412 KiB | 33,554,432 | yes |
+| dua-cli | 3.2.0 | 14.84 ms | 0.00 s | 0.05 s | 4,644 KiB | 35,913,728 | no |
+| ncdu | 2.11.1 | 18.55 ms | 0.00 s | 0.01 s | 3,664 KiB | 33,554,432 | yes |
+
+The reference is the sum of regular-file apparent lengths, matching BloodKill's
+documented size field. gdu and ncdu matched that value. dust and dua-cli
+reported additional apparent directory metadata on this filesystem, so their
+timings are recorded as measurements but are excluded from direct speed
+comparisons. This is not a claim that one tool is generally faster: it is one
+small, warm-cache run set on one host. GNU `time` reports CPU in hundredths of
+a second, so the short-run CPU values are coarse. The reported byte totals are
+checked on every run before the harness prints a result.
+
+Raw wall-time samples, milliseconds:
+
+- BloodKill: 7.36, 6.27, 5.79, 5.99, 5.89
+- dust: 30.95, 31.84, 32.75, 31.30, 32.73
+- gdu: 13.13, 12.60, 13.85, 12.13, 12.48
+- dua-cli: 12.46, 16.88, 15.48, 10.93, 14.84
+- ncdu: 20.41, 17.63, 18.67, 16.21, 18.55
+
+Recreate a fresh fixture and run the comparison with:
+
+```sh
+blood build --release -o .tmp/bloodkill-bench
+python3 scripts/create_size_fixture.py .tmp/bench-size-run \
+  --projects 64 --packages 8 --files-per-package 16 --file-size 4096
+python3 scripts/bench_size_tools.py .tmp/bench-size-run \
+  --bin .tmp/bloodkill-bench -n 5
+```
+
+The harness uses installed `dust`, `gdu`, `dua`, and `ncdu` commands when
+available, and always includes BloodKill. It reports each tool version, wall
+samples, CPU time, peak RSS, and byte-total validation. Add external tool
+install directories to `PATH` before running it.
+
+### Real projects tree
+
+Three discovery-only and three full-size scans were run on the real local
+Projects tree on 2026-12-28. The exact root path is intentionally omitted from
+this public report. It was on the same NVMe SSD and NTFS3 volume listed above.
+BloodKill visited 37,047 directories and found 1,869 dependency directories.
+No kernel cache drop was performed: the first sample is the initial run and
+the next two are warm-cache repeats. These timings include process startup.
+
+| Mode | First run | Warm-run median | Median user CPU | Median system CPU | Median peak RSS |
+|---|---:|---:|---:|---:|---:|
+| Discovery only | 835.32 ms | 72.96 ms | 0.03 s | 0.10 s | 4,452 KiB |
+| Discovery + size | 3,100.07 ms | 251.08 ms | 0.13 s | 0.79 s | 12,896 KiB |
+
+Raw samples, milliseconds:
+
+- Discovery only: 835.32, 72.72, 73.19
+- Discovery + size: 3,100.07, 250.25, 251.91
+
+Reproduce on a safe, read-only target directory with:
+
+```sh
+python3 scripts/bench.py /path/to/Projects -n 3 --bin .tmp/bloodkill --mode discovery
+python3 scripts/bench.py /path/to/Projects -n 3 --bin .tmp/bloodkill
+```
+
+Reproduce the resource measurements after rebuilding the release executable:
+
+```sh
+blood build --release -o .tmp/bloodkill
+python3 scripts/bench.py .tmp/bench-deep -n 3 --bin .tmp/bloodkill --mode discovery
+python3 scripts/bench.py .tmp/bench-deep -n 3 --bin .tmp/bloodkill
+```
+
+### Raw samples
+
+Small fixture, seconds:
+
+- discovery, pool: 0.003169, 0.001884, 0.002226, 0.001983, 0.001740, 0.001716, 0.001875
+- discovery, 1 worker: 0.001497, 0.002423, 0.002212, 0.002562, 0.001380, 0.002348, 0.002917
+- discovery, 4 workers: 0.001918, 0.002022, 0.002068, 0.001942, 0.001833, 0.002114, 0.001879
+- combined, pool: 0.002738, 0.002679, 0.002210, 0.002016, 0.002077, 0.002002, 0.002260
+- combined, 1 worker: 0.004422, 0.003494, 0.004711, 0.005030, 0.003301, 0.003540, 0.002602
+- combined, 4 workers: 0.003417, 0.003132, 0.002569, 0.002090, 0.002637, 0.002606, 0.002476
+
+Larger fixture, seconds:
+
+- discovery, pool: 0.001494, 0.001551, 0.001674, 0.001458, 0.001531
+- discovery, 1 worker: 0.001202, 0.001104, 0.000941, 0.001047, 0.001105
+- discovery, 4 workers: 0.001828, 0.001533, 0.001402, 0.001834, 0.001435
+- combined, pool: 0.004427, 0.003602, 0.002905, 0.003545, 0.002810
+- combined, 1 worker: 0.007905, 0.007432, 0.007032, 0.006681, 0.005778
+- combined, 4 workers: 0.004206, 0.004003, 0.003230, 0.003075, 0.003078
+
+### Deep discovery comparison
+
+This fixture contains 64 projects, 21,889 traversed directories, 64 dependency
+directories, and 512 4 KiB files. Seven warm-cache runs compared the preceding
+serial-discovery commit (`dc09387`) with this root-subtree parallel discovery
+build. The previous commit is used as the serial baseline; the workloads and
+result counts match.
+
+| Mode | Build/worker setting | Median wall time |
+|---|---|---:|
+| Discovery only | serial baseline | 59.86 ms |
+| Discovery only | work-stealing pool | 14.93 ms |
+| Discovery only | 1 | 56.19 ms |
+| Discovery only | 4 | 20.31 ms |
+| Discovery + size | serial baseline | 59.95 ms |
+| Discovery + size | work-stealing pool | 14.50 ms |
+| Discovery + size | 1 | 58.52 ms |
+| Discovery + size | 4 | 19.91 ms |
+
+For this deep tree, the default pool reduced median discovery time by about
+75% against the serial baseline. This result applies to this warm-cache fixture
+on this host and is not a comparison with other products.
+
+Raw deep-fixture samples, seconds:
+
+- serial discovery: 0.056087, 0.059861, 0.059229, 0.063119, 0.063876, 0.059800, 0.059896
+- pool discovery: 0.014925, 0.014852, 0.014647, 0.014545, 0.015403, 0.014929, 0.015867
+- one worker discovery: 0.055720, 0.062793, 0.070082, 0.053914, 0.057034, 0.056113, 0.056190
+- four workers discovery: 0.019856, 0.020311, 0.020107, 0.021838, 0.019088, 0.021637, 0.021127
+- serial combined: 0.064738, 0.056825, 0.064720, 0.059949, 0.058630, 0.059901, 0.061826
+- pool combined: 0.016954, 0.015474, 0.016377, 0.013603, 0.013551, 0.014496, 0.014089
+- one worker combined: 0.058667, 0.057140, 0.058530, 0.055344, 0.058518, 0.059775, 0.056956
+- four workers combined: 0.021051, 0.019482, 0.019909, 0.021289, 0.020610, 0.018954, 0.019319
+
+### TUI responsiveness
+
+Seven PTY runs used a fixture with 1,500 projects, 1,500 dependency directories,
+and 1,500 4 KiB files. On a 140 by 40 terminal, the median time from process
+start to the first visible row was 3.1 ms; the median time to the `SCAN
+COMPLETE` screen was 35.3 ms. This fixture is small enough to complete quickly
+with warm cache; the numbers do not represent responsiveness on a much larger
+or cold-cache tree. `bench_tui.py` verifies the result row, completion state,
+clean exit, and alternate-screen restoration. A separate native test verifies
+that size updates can interleave with later discoveries. The harness's
+`--quit-after-first` mode sends `q` before the completion screen and verifies
+clean cancellation and terminal restoration; CI runs that mode against its
+generated 1,500-project fixture. A resize run started at 140 by 40 and changed
+to 100 by 24 after the first result; it completed and restored the terminal.
+CI runs this resize path too.
+
+- first visible result: 0.004391, 0.003146, 0.002734, 0.003076, 0.002605, 0.002778, 0.003280
+- scan complete: 0.033293, 0.036811, 0.031216, 0.035347, 0.036353, 0.035037, 0.037568
+
+### Reproduction
+
+Build the binary and create the small fixture:
+
+```sh
+blood build --release -o .tmp/bloodkill
+python3 - <<'PY'
+from pathlib import Path
+root = Path('.tmp/bench-fixture')
+for i in range(100):
+    project = root / f'project-{i:03d}'
+    (project / 'src' / 'nested').mkdir(parents=True, exist_ok=True)
+    package = project / ('node_modules' if i % 2 == 0 else '.venv') / 'pkg'
+    package.mkdir(parents=True, exist_ok=True)
+    for j in range(10):
+        (package / f'file-{j:02d}.dat').write_bytes(bytes([i % 256]) * 4096)
+PY
+python3 scripts/bench.py .tmp/bench-fixture -n 7 --bin .tmp/bloodkill --mode discovery
+python3 scripts/bench.py .tmp/bench-fixture -n 7 --bin .tmp/bloodkill
+python3 scripts/bench.py .tmp/bench-fixture -n 7 --bin .tmp/bloodkill --threads 1
+python3 scripts/bench.py .tmp/bench-fixture -n 7 --bin .tmp/bloodkill --threads 4
+```
+
+The larger fixture used 40 projects, each with a `node_modules/pkg` directory
+containing 100 4 KiB files. Recreate it with:
+
+```sh
+python3 - <<'PY'
+from pathlib import Path
+root = Path('.tmp/bench-heavy')
+for i in range(40):
+    package = root / f'project-{i:03d}' / 'node_modules' / 'pkg'
+    package.mkdir(parents=True, exist_ok=True)
+    for j in range(100):
+        (package / f'file-{j:03d}.dat').write_bytes(bytes([i % 256]) * 4096)
+PY
+```
+
+Run the same four benchmark commands against `.tmp/bench-heavy`.
+For the deep-tree run, recreate this fixture:
+
+```sh
+python3 - <<'PY'
+from pathlib import Path
+root = Path('.tmp/bench-deep')
+for i in range(64):
+    project = root / f'project-{i:03d}'
+    package = project / 'node_modules' / 'pkg'
+    package.mkdir(parents=True, exist_ok=True)
+    for j in range(8):
+        (package / f'file-{j:02d}.dat').write_bytes(bytes([i % 256]) * 4096)
+    frontier = [project / 'source']
+    for depth in range(4):
+        next_frontier = []
+        for parent in frontier:
+            for branch in range(4):
+                child = parent / f'd{depth}-b{branch}'
+                child.mkdir(parents=True, exist_ok=True)
+                next_frontier.append(child)
+        frontier = next_frontier
+PY
+```
+
+Use the same benchmark commands with `.tmp/bench-deep`. The serial baseline
+was built from commit `dc09387`; create a temporary worktree at that commit
+and build a second binary to reproduce the comparison.
+Measure interactive latency with a large fixture containing project-N paths:
+
+```sh
+python3 - <<'PY'
+from pathlib import Path
+root = Path('.tmp/bench-live')
+for i in range(1500):
+    target = root / f'project-{i:04d}' / 'node_modules' / 'pkg'
+    target.mkdir(parents=True, exist_ok=True)
+    (target / 'payload.bin').write_bytes(bytes([i % 251]) * 4096)
+PY
+python3 scripts/bench_tui.py .tmp/bench-live -n 5 --bin .tmp/bloodkill
+python3 scripts/bench_tui.py .tmp/bench-live -n 1 --bin .tmp/bloodkill --quit-after-first
+python3 scripts/bench_tui.py .tmp/bench-live -n 1 --bin .tmp/bloodkill --resize-after-first
+python3 scripts/bench_discovery_compare.py .tmp/bench-deep -n 7 --bin .tmp/bloodkill
+NP_KILL="$(npm exec --yes --package=npkill@1.0.0 -- sh -c 'command -v npkill')"
+python3 scripts/bench_discovery_compare.py .tmp/bench-deep -n 7 --bin .tmp/bloodkill --npkill "$NP_KILL"
+```
+
+`scripts/bench.py` reports wall time, CPU time, peak RSS, and result counts.
+The `fd` and npkill comparison above covers discovery only; the disk-usage
+tools have a separate apparent-size comparison. No deliberate page-cache drop
+was performed, so cold-cache results are not available. The real-project and
+million-entry runs are on the NVMe volume; there is no HDD comparison from
+this host.
+
+### Million-entry scan
+
+Three discovery-only and combined scans used a controlled tree on 2026-12-28
+on the same Linux x86_64, kernel 7.3.11-300.fc45, NTFS3 NVMe volume. It had
+1,000 `node_modules` directories, each containing 1,000 one-byte regular
+files: 1,000,000 file entries and 1,000,000 apparent file bytes total. There
+were no symlinks or hard links. The scan found all 1,000 matches with zero
+reported errors. Discovery-only stops at each dependency directory, so it
+does not enumerate the million files; the combined mode does. The release
+binary used for this scan was 1,324,792 bytes.
+
+| Mode | Raw wall samples | Median wall | Median user CPU | Median system CPU | Median peak RSS | Files counted | Files/second |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Discovery only | 11.0, 7.4, 6.8 ms | 7.4 ms | 0.00 s | 0.01 s | 3,736 KiB | 0 | — |
+| Discovery + size | 659.7, 518.7, 521.8 ms | 521.8 ms | 0.31 s | 10.73 s | 6,388 KiB | 1,000,000 | 1.92 million |
+
+The combined throughput is counted file entries divided by process wall time,
+including startup. GNU `time` CPU counters are coarse; system CPU totals
+aggregate work across workers and can exceed elapsed wall time. A one-run PTY
+scan of the same fixture showed its first row at 163.7 ms and completion at
+1.127 s. This is a single responsiveness sample, not a median.
+
+Recreate the fixture and reproduce the two CLI measurements with:
+
+```sh
+python3 scripts/create_size_fixture.py .tmp/bench-million \
+  --projects 1000 --packages 1 --files-per-package 1000 --file-size 1
+python3 scripts/bench.py .tmp/bench-million -n 3 \
+  --bin .tmp/bloodkill --mode discovery
+python3 scripts/bench.py .tmp/bench-million -n 3 --bin .tmp/bloodkill
+python3 scripts/bench_tui.py .tmp/bench-million -n 1 --bin .tmp/bloodkill
+```
