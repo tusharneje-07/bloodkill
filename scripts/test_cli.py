@@ -39,7 +39,7 @@ expect_error(("--threads", "0"), "--threads requires a positive integer")
 expect_error(("--threads", "many"), "--threads requires a positive integer")
 
 with tempfile.TemporaryDirectory(prefix="bloodkill-cli-") as tmp:
-    root = Path(tmp) / "project with spaces"
+    root = Path(tmp) / "项目 with spaces"
     target = root / "node_modules" / "fixture"
     target.mkdir(parents=True)
     (target / "payload").write_bytes(b"cli integration")
