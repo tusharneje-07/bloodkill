@@ -47,6 +47,8 @@ jobs:
         run: python3 scripts/test_tui_analytics.py --bin /tmp/bloodkill-ci
       - name: Verify CLI validation and JSON output
         run: python3 scripts/test_cli.py --bin /tmp/bloodkill-ci
+      - name: Verify concurrent filesystem changes
+        run: python3 scripts/test_concurrent_mutation.py --bin /tmp/bloodkill-ci
       - name: Verify confirmed TUI cleanup progress
         run: python3 scripts/test_tui_cleanup.py --bin /tmp/bloodkill-ci
       - name: Verify TUI cleanup dry-run safety
