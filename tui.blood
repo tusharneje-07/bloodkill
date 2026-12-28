@@ -9,6 +9,15 @@ fn size_status_text(status: SizeStatus) -> str {
     }
 }
 
+fn deletion_status_text(status: DeletionStatus) -> str {
+    match status {
+        .NotAttempted => "not-attempted",
+        .Deleted => "deleted",
+        .WouldDelete => "would-delete",
+        .Failed => "failed",
+    }
+}
+
 fn display_size(item: Match) -> str {
     match item.size_status {
         .Pending => "sizing…",
@@ -65,7 +74,7 @@ fn output(state: ScanState, config: Config) needs { std.sys.Stdio } fails { std.
     if config.json {
         let matches = Vec.new<JsonMatch>()
         for item in state.matches {
-            matches.push(JsonMatch { name: item.name.clone(), path: item.path.clone(), size: item.size, files: item.files, size_status: size_status_text(item.size_status) })
+            matches.push(JsonMatch { name: item.name.clone(), path: item.path.clone(), size: item.size, files: item.files, size_status: size_status_text(item.size_status), deletion_status: deletion_status_text(item.deletion_status) })
         }
         let report = JsonReport { directories_scanned: state.directories, errors: state.errors, matches }
         std.sys.Stdio.write_out("${std.json.encode(report)}\n")?
@@ -359,6 +368,18 @@ fn cleanup_draw(mut app: CleanupState, mut view: tui.View<TuiMsg>) {
     frame.buffer.write(inner.row(2), app.current_path, batatui.Style { fg: blood_peach() })
     let count_label = if app.dry_run { "would remove ${app.report.would_delete}" } else { "removed ${app.report.deleted}" }
     frame.buffer.write(inner.row(3), "$count_label · ${app.report.errors} skipped", batatui.Style { fg: blood_muted() })
+    let deleted: u64 = 0
+    let would_delete: u64 = 0
+    let failed: u64 = 0
+    for item in app.matches {
+        match item.deletion_status {
+            .Deleted => deleted += 1,
+            .WouldDelete => would_delete += 1,
+            .Failed => failed += 1,
+            .NotAttempted => (),
+        }
+    }
+    if inner.h > 5 { frame.buffer.write(inner.row(4), "✓ $deleted removed · ◇ $would_delete previewed · ! $failed failed", batatui.Style { fg: blood_peach() }) }
     let footer = if app.finished { " q  close  ·  estimates use apparent file bytes " } else { "  cleanup runs in the background · please wait  " }
     frame.buffer.write(inner.row(inner.h - 1), footer, batatui.Style { fg: blood_ink(), bg: blood_peach(), add: batatui.BOLD })
     emit_batatui(mut view, frame)
@@ -407,11 +428,18 @@ fn tui_on(mut app: TuiState, move msg: TuiMsg) -> tui.Action {
 
 fn cleanup_on(mut app: CleanupState, move msg: TuiMsg) -> tui.Action {
     match move msg {
-        TuiMsg.CleanupProgress(completed, total, path, report) => {
+        TuiMsg.CleanupProgress(completed, total, item, report) => {
             app.completed = completed
             app.total = total
-            app.current_path = path
+            app.current_path = item.path.clone()
             app.report = report
+            let found = for i in 0..app.matches.len() {
+                if app.matches[i].path == item.path {
+                    app.matches[i] = item.clone()
+                    break true
+                }
+            } else { false }
+            if !found { app.matches.push(item) }
             tui.Action.Redraw
         },
         TuiMsg.CleanupFinished(report) => {
@@ -574,6 +602,10 @@ fn run_cleanup_tui(app: TuiState, dry_run: bool) -> DeleteReport needs {
     let channel = std.sync.Channel.new<TuiMsg>(64u64)
     let sink = channel.sink()
     let report = scope {
+        let cleanup_matches = Vec.new<Match>()
+        for item in app.matches {
+            if app.selected.contains(item.path.clone()) { cleanup_matches.push(item.clone()) }
+        }
         let worker = fork {
             std.tasks.fiber_sleep(100_000_000u64)
             delete_confirmed(app, dry_run, sink.share())
@@ -582,6 +614,7 @@ fn run_cleanup_tui(app: TuiState, dry_run: bool) -> DeleteReport needs {
             completed: 0,
             total: app.selected.len(),
             current_path: "Preparing cleanup…",
+            matches: cleanup_matches,
             report: DeleteReport { deleted: 0, would_delete: 0, apparent_bytes: 0, errors: 0 },
             finished: false,
             dry_run,

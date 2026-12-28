@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Track each match's deletion status in JSON and show removed, previewed, and
+  failed counts on the cleanup screen.
+
 ## 0.1.2 — 2026-12-28
 
 - Rank every discovered dependency type in the TUI analytics, including custom
