@@ -54,6 +54,7 @@ Convenience targets are also available:
     make check
     make lint
     make test
+    python3 scripts/test_cli.py --bin "$HOME/.local/bin/bloodkill"
     make build
     make fixture
     make cli PATH_ARG=.tmp/bloodkill-fixture
