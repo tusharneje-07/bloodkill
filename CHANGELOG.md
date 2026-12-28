@@ -1,14 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.1.0 — 2026-12-28
 
-- Initialized the BloodKill Blood package.
-- Added recursive dependency-directory discovery.
-- Added apparent-size accounting with hard-link de-duplication.
-- Added symlink avoidance and full-scan virtual filesystem exclusions.
-- Added tabular and JSON reporting.
-- Added pure helper tests.
-- Streamed dependency size updates while traversal continues.
-- Added an interactive cleanup progress and completion screen after confirmation.
-- Added a PTY integration check for confirmed cleanup and terminal restoration.
-- Added a live elapsed-time indicator to the scan header.
+- First stable Linux release of the BloodKill Blood package.
+- Recursively discovers dependency directories, with bounded parallel traversal,
+  live size updates, apparent-byte totals, and hard-link de-duplication.
+- Provides a responsive interactive TUI, JSON and text CLI output, filtering,
+  sorting, cache clearing, and explicit safe deletion with dry-run support.
+- Includes automated scanner and CLI tests, PTY checks for live scanning and
+  cleanup, and reproducible benchmark scripts and recorded measurements.
+- Linux x86-64 release assets are attached to the GitHub release; other Linux
+  architectures can build from source with the included installer.
