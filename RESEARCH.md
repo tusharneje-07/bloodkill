@@ -46,10 +46,17 @@ project's overview article describes the original goal and user flow:
 widgets from application state each frame; its [layout system](https://www.ratatui.rs/concepts/layout/)
 uses constraints to adapt regions to terminal dimensions. BloodKill uses the
 Blood `pkg/tui` event loop and the vendored Batatui widget/layout layer instead
-of importing Ratatui. The current screen uses an animated status mark, live
-bar chart, selection gauge, table, and redraws at a 160 ms tick. PTY tests
-check first-result latency, scan completion, cancellation, terminal restore,
-and a resize during scanning.
+of importing Ratatui. Blood's guide distinguishes `pkg/ui` (native windows)
+from `pkg/tui` (cell-based terminal UI); it describes state-driven drawing and
+typed input messages. The `TuiState`/`TuiMsg` loop follows that model. The
+recent public Blood projects reviewed focused on desktop controls or language
+tooling, so the official `pkg/tui` guide remains the clearest current TUI
+architecture reference.
+
+The current screen uses an animated status mark, live bar chart, selection
+gauge, table, and redraws at a 160 ms tick. PTY tests check first-result
+latency, scan completion, cancellation, terminal restore, and a resize during
+scanning.
 
 ## Linux filesystem calls
 
