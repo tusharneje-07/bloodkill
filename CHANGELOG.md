@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.2 — 2026-12-28
 
 - Rank every discovered dependency type in the TUI analytics, including custom
   names, and label the chart's top three while counting additional types.
