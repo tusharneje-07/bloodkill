@@ -38,7 +38,7 @@ Blood is pre-alpha and requires the matching toolchain plus Clang 16+:
 Then:
 
     blood check
-make lint
+    make lint
 blood test --engine native
     blood build
 
@@ -48,6 +48,10 @@ Run the single installer from a checkout with `./install.sh`. It bootstraps
 the official Blood toolchain when needed, then builds and installs BloodKill to
 `~/.local/bin`. Set `BLOODKILL_INSTALL_DIR` to choose another absolute path.
 Blood requires Clang 16 or newer.
+
+The tagged Linux x86-64 release includes a standalone executable, a tarball,
+and SHA-256 checksums. Linux ARM64 users can build from source with the same
+single installer.
 
 Convenience targets are also available:
 
