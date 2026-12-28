@@ -39,8 +39,8 @@ Blood is pre-alpha and requires the matching toolchain plus Clang 16+:
 Then:
 
     blood check
-    blood lint
-    blood test --engine vm
+make lint
+blood test --engine native
     blood build
 
 ## Install on Linux
