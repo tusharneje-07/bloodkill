@@ -1309,3 +1309,28 @@ test "confirmed deletion refuses a directory replaced after discovery" {
         assert std.sys.Fs.exists("/fixture/project/node_modules")?
     }
 }
+
+@target(os: "linux")
+test "confirmed deletion unlinks internal symlinks without removing their targets" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let temp = std.test.TempDir.new()?
+        let root = temp.path()
+        defer { std.test.TempDir.close_quiet(move temp) }
+        let dependency = std.path.join(root, "node_modules")
+        let external = std.path.join(root, "external")
+        std.sys.Fs.make_dir_all(dependency)?
+        std.sys.Fs.make_dir_all(external)?
+        std.sys.Fs.write(std.path.join(external, "keep"), b"outside the selected dependency tree")?
+        std.sys.Fs.symlink(external, std.path.join(dependency, "external"))?
+        let metadata = std.sys.Fs.lstat(dependency)?
+        let matches: Vec<Match> = [Match { name: "node_modules", path: dependency.clone(), size: 0, files: 0, age_days: 0, dev: metadata.dev, inode: metadata.inode, inode_hi: metadata.inode_hi }]
+        let selected = Set.new<str>()
+        selected.insert(dependency.clone())
+        let app = TuiState { matches, selected, cursor: 0, confirm: true, confirm_offset: 0, confirmed: true, dry_run: false, frame: 0, directories_scanned: 1, errors: 0, scan_finished: true, sort: "size", filter: "", searching: false, sort_dirty: false, one_file_system: false, root_device: 0 }
+        let report = delete_confirmed(app, false)?
+        assert report.deleted == 1
+        assert report.errors == 0
+        assert !std.sys.Fs.exists(dependency)?
+        assert std.sys.Fs.exists(std.path.join(external, "keep"))?
+    }
+}
