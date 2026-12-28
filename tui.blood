@@ -24,6 +24,21 @@ fn sort_matches(mut matches: Vec<Match>, sort: str) {
     else { matches.sort_by { a, b => b.size.cmp(a.size) } }
 }
 
+fn type_sizes(matches: [Match]) -> Vec<(str, u64)> {
+    let totals = Map.new<str, u64>()
+    for item in matches {
+        let size = totals.lookup(item.name.clone()).unwrap_or(0u64)
+        totals.insert(item.name.clone(), size + item.size)
+    }
+    let sizes = Vec.new<(str, u64)>()
+    for name in totals.keys_view() {
+        let .Some(size) = totals.lookup(name.clone()) else { continue }
+        sizes.push((name.clone(), size))
+    }
+    sizes.sort_by { a, b => b.1.cmp(a.1) }
+    sizes
+}
+
 fn visible_indices(app: TuiState) -> Vec<u64> {
     let visible = Vec.new<u64>()
     let i: u64 = 0
@@ -152,9 +167,6 @@ fn tui_draw(mut app: TuiState, mut view: tui.View<TuiMsg>) {
 
     let total: u64 = 0
     let selected_size: u64 = 0
-    let node_bytes: u64 = 0
-    let venv_bytes: u64 = 0
-    let dot_venv_bytes: u64 = 0
     let total_files: u64 = 0
     let pending_sizes: u64 = 0
     let partial_sizes: u64 = 0
@@ -168,9 +180,6 @@ fn tui_draw(mut app: TuiState, mut view: tui.View<TuiMsg>) {
             .Omitted => omitted_sizes += 1,
             .Complete => (),
         }
-        if item.name == "node_modules" { node_bytes += item.size }
-        else if item.name == "venv" { venv_bytes += item.size }
-        else if item.name == ".venv" { dot_venv_bytes += item.size }
         if app.selected.contains(item.path.clone()) { selected_size += item.size }
     }
 
@@ -213,21 +222,25 @@ fn tui_draw(mut app: TuiState, mut view: tui.View<TuiMsg>) {
     else { frame.buffer.write(total_inner.row(3), "No scan errors", batatui.Style { fg: blood_peach() }) }
 
     let type_block = batatui.Block {
-        title: " SIZE BY TYPE ", kind: .Rounded,
+        title: " LARGEST TYPES ", kind: .Rounded,
         style: batatui.Style { fg: blood_cream(), bg: blood_wine() },
         border_style: batatui.Style { fg: blood_garnet() },
     }
     type_block.render(cards[1], mut frame.buffer)
     let type_inner = type_block.inner(cards[1])
-    let type_bars = batatui.BarGroup { bars: [
-        batatui.Bar { label: "node_modules", value: node_bytes, display: .Some(human_size(node_bytes)), style: batatui.Style { fg: blood_coral() } },
-        batatui.Bar { label: "venv", value: venv_bytes, display: .Some(human_size(venv_bytes)), style: batatui.Style { fg: blood_peach() } },
-        batatui.Bar { label: ".venv", value: dot_venv_bytes, display: .Some(human_size(dot_venv_bytes)), style: batatui.Style { fg: blood_muted() } },
-    ] }
+    let sizes = type_sizes(app.matches.view_of())
+    let bars = Vec.new<batatui.Bar>()
+    for i in 0..std.num.min(3, sizes.len()) {
+        let item = sizes[i]
+        let color = if i == 0 { blood_coral() } else if i == 1 { blood_peach() } else { blood_muted() }
+        bars.push(batatui.Bar { label: item.0.clone(), value: item.1, display: .Some(human_size(item.1)), style: batatui.Style { fg: color } })
+    }
+    let type_bars = batatui.BarGroup { bars }
     batatui.BarChart {
         groups: [type_bars], direction: .Horizontal, bar_width: 1, bar_gap: 1,
         bar_style: batatui.Style { fg: blood_garnet() }, label_style: batatui.Style { fg: blood_cream() },
     }.render(type_inner, mut frame.buffer)
+    if sizes.len() > 3 { frame.buffer.write(type_inner.row(type_inner.h - 1), "+${sizes.len() - 3} other types", batatui.Style { fg: blood_muted() }) }
 
     let selected_block = batatui.Block {
         title: " SELECTED SPACE ", kind: .Rounded,

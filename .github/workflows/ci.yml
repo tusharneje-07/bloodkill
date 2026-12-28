@@ -43,6 +43,8 @@ jobs:
           python3 scripts/bench_tui.py "$RUNNER_TEMP/bloodkill-tui-fixture" -n 1 --bin /tmp/bloodkill-ci --quit-after-first
       - name: Verify live TUI resizing
         run: python3 scripts/bench_tui.py "$RUNNER_TEMP/bloodkill-tui-fixture" -n 1 --bin /tmp/bloodkill-ci --resize-after-first
+      - name: Verify custom type TUI analytics
+        run: python3 scripts/test_tui_analytics.py --bin /tmp/bloodkill-ci
       - name: Verify CLI validation and JSON output
         run: python3 scripts/test_cli.py --bin /tmp/bloodkill-ci
       - name: Verify confirmed TUI cleanup progress

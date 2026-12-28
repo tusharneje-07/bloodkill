@@ -67,6 +67,22 @@ test "TUI filter keeps stable references to streamed match records" {
     assert app.matches[visible[0]].name == ".venv"
 }
 
+test "TUI type analytics aggregate custom names and rank by apparent bytes" {
+    let matches: Vec<Match> = [
+        Match { name: "node_modules", path: "/a/node_modules", size: 20, files: 1, age_days: 0, dev: 0, inode: 0, inode_hi: 0 },
+        Match { name: "target", path: "/b/target", size: 30, files: 1, age_days: 0, dev: 0, inode: 0, inode_hi: 0 },
+        Match { name: "venv", path: "/c/venv", size: 10, files: 1, age_days: 0, dev: 0, inode: 0, inode_hi: 0 },
+        Match { name: "target", path: "/d/target", size: 15, files: 1, age_days: 0, dev: 0, inode: 0, inode_hi: 0 },
+        Match { name: ".venv", path: "/e/.venv", size: 5, files: 1, age_days: 0, dev: 0, inode: 0, inode_hi: 0 },
+    ]
+    let sizes = type_sizes(matches.view_of())
+    assert sizes.len() == 4
+    assert sizes[0].0 == "target" && sizes[0].1 == 45
+    assert sizes[1].0 == "node_modules" && sizes[1].1 == 20
+    assert sizes[2].0 == "venv" && sizes[2].1 == 10
+    assert sizes[3].0 == ".venv" && sizes[3].1 == 5
+}
+
 test "TUI aggregates additive progress from parallel scan workers" {
     let app = TuiState { matches: Vec.new<Match>(), selected: Set.new<str>(), cursor: 0, confirm: false, confirm_offset: 0, confirmed: false, dry_run: false, frame: 0, directories_scanned: 9, errors: 2, scan_finished: false, sort: "size", filter: "", searching: false, sort_dirty: false, one_file_system: false, root_device: 0 }
     let _ = tui_on(mut app, TuiMsg.Progress(128, 0))

@@ -107,6 +107,8 @@ applies backpressure if size workers fall behind. Blood's task pool bounds the
 native worker threads; `--threads` bounds the tasks scheduled for each kind of
 work.
 The header shows elapsed scan time and freezes it when traversal and sizing end.
+The analytics card ranks the three largest directory types by apparent bytes,
+including custom names added with `--include` or specified with `--type`.
 Relative exclude paths are resolved from the current working directory.
 The deletion confirmation lists selected paths and uses up/down to scroll them.
 `--one-file-system` skips directory subtrees on a different device than the
