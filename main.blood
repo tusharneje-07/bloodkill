@@ -163,7 +163,8 @@ test "scanner streams discoverable directory sizes without following children ou
         std.sys.Fs.make_dir_all("/fixture/node_modules/pkg")?
         std.sys.Fs.write("/fixture/node_modules/pkg/a", b"hello")?
         std.sys.Fs.write("/fixture/node_modules/pkg/b", b"123")?
-        std.sys.Fs.make_dir_all("/fixture/node_modules/nested/node_modules")?
+        std.sys.Fs.make_dir_all("/fixture/node_modules/nested/node_modules/pkg")?
+        std.sys.Fs.write("/fixture/node_modules/nested/node_modules/pkg/c", b"4567")?
         std.sys.Fs.make_dir_all("/fixture/venv")?
         std.sys.Fs.make_dir_all("/fixture/.venv")?
         std.sys.Fs.write("/fixture/.venv/данные", b"xy")?
@@ -173,16 +174,19 @@ test "scanner streams discoverable directory sizes without following children ou
         assert state.matches.len() == 3
         let total: u64 = 0
         let empty_found = false
+        let node_modules_found = false
         for item in state.matches {
             total += item.size
             if item.name == "venv" { empty_found = item.size == 0 && item.files == 0 }
+            if item.name == "node_modules" { node_modules_found = true; assert item.size == 12 && item.files == 3 }
         }
-        assert total == 10
+        assert total == 14
         assert empty_found
+        assert node_modules_found
         config.discovery_only = true
         let discovery = scan("/fixture", ScanState { matches: Vec.new<Match>(), seen: Set.new<str>(), directories: 0, errors: 0 }, config)
         assert discovery.matches.len() == 3
-        for item in discovery.matches { assert item.size == 0 && item.files == 0 }
+        for item in discovery.matches { assert item.size == 0 && item.files == 0 && item.size_status is .Omitted }
     }
 }
 
