@@ -6,10 +6,12 @@ alternative to npkill, with Linux as the initial target.
 
 ## Status
 
-The repository currently contains the verified scanner milestone:
+The current implementation includes:
 
 - recursive discovery of node_modules, venv, and .venv;
 - custom names through --type;
+- parallel root-subtree traversal and concurrent dependency-size walks;
+- live TUI discovery and per-directory size updates while scanning continues;
 - apparent file-size accounting;
 - hard-link de-duplication by (device, inode, inode_hi);
 - no symlink traversal;
@@ -18,11 +20,14 @@ The repository currently contains the verified scanner milestone:
 - interactive TUI navigation and multi-selection;
 - explicit deletion confirmation with dry-run mode;
 - revalidation of directory type and device/inode identity before removal;
-- Blood VM tests for scanner and deletion guards.
+- automated scanner, TUI-state, and deletion-safety tests;
+- reproducible local discovery comparisons against fd and npkill.
 
-Parallel traversal, cross-tool comparisons, and full resource telemetry remain
-open performance milestones. The current benchmark reports measured local
-discovery-only and combined scan timings without comparative claims.
+The measurements in BENCHMARKS.md are limited to the workloads and tools
+available on the recorded host. Full resource telemetry, cold-cache runs,
+disk-class comparisons, and equivalent size-inclusive comparisons against the
+other disk-usage tools remain open benchmark work; BloodKill makes no general
+speed ranking claim.
 
 ## Build
 
