@@ -58,6 +58,46 @@ gauge, table, and redraws at a 160 ms tick. PTY tests check first-result
 latency, scan completion, cancellation, terminal restore, and a resize during
 scanning.
 
+### Recent Blood terminal UI projects
+
+The most relevant public application found is [batuin](https://github.com/minpeter/batuin),
+a Blood shell-history CLI whose interactive search uses the first-party
+`pkg/tui` and `pkg/fuzzy` packages. Its README reports theme configuration,
+preview sizing, mouse interaction, keyboard customization, and a sub-millisecond
+p50 search/render measurement over a 126K-row history database. Those figures
+are project-reported measurements, not independently reproduced here. Its
+TUI implementation and TUI test coverage are substantial; the main TUI state
+file is about 3.8K lines and the CLI/TUI test file about 2.1K lines, so the
+feature depth is a useful reference while its large single-module organization
+is not a structure to copy into BloodKill.
+
+The current Blood `pkg/tui` documentation describes a state-driven retained
+frame loop, headless `TestApp` checks, responsive terminal sizing, a Fenwick
+tree virtual list, and reusable table, dialog, spinner, status-bar, and key-hint
+widgets. This maps well to BloodKill's live result rows and cleanup confirmation.
+The repository remains pinned to Blood 0.0.24; the current upstream `dev`
+documentation is newer, so newer APIs should not be used until the pin is
+deliberately upgraded and verified.
+
+Other recent results are adjacent but not TUI app references: [BloodHeroUI](https://github.com/Porabuild/BloodHeroUI)
+is a `pkg/ui` desktop/web component system with an optional terminal adapter;
+[blood-rave](https://github.com/itsjkb/blood-rave) is a macOS Metal VJ app;
+and [bloodterm](https://github.com/luiscleto/bloodterm) is a touch-first web
+terminal emulator. They do not provide a comparable native terminal workflow.
+
+Quality takeaways for BloodKill are to keep the screen legible at compact
+terminal sizes, preserve a clear selection and preview context, make sorting
+and filter state visible, use consistent theme tokens, and test rendering in
+memory as well as through PTYs. BloodKill already covers the PTY path and live
+status; headless layout assertions and clearer sort/filter indicators remain
+useful follow-up work.
+
+Sources: [Blood TUI README](https://github.com/anomalyco/blood/blob/dev/pkg/tui/README.md),
+[Blood TUI interface contract](https://github.com/anomalyco/blood/blob/dev/pkg/tui/INTERFACE.md),
+[batuin README](https://github.com/minpeter/batuin/blob/main/README.md),
+[batuin TUI implementation](https://github.com/minpeter/batuin/blob/main/src/tui_app.blood),
+[batuin TUI tests](https://github.com/minpeter/batuin/blob/main/src/test_cli_tui.blood).
+
 ## Linux filesystem calls
 
 [`getdents64`](https://man7.org/linux/man-pages/man2/getdents.2.html) returns
