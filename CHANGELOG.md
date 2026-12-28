@@ -6,6 +6,7 @@
   failed counts on the cleanup screen.
 - Add a Linux integration check that mutates thousands of project directories
   during a JSON scan and verifies the scan returns valid output.
+- Test `--one-file-system` against a separate `/dev/shm` mount in Linux CI.
 
 ## 0.1.2 — 2026-12-28
 
