@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Rank every discovered dependency type in the TUI analytics, including custom
+  names, and label the chart's top three while counting additional types.
+- Add a PTY integration check for custom type analytics.
+
 ## 0.1.1 — 2026-12-28
 
 - Queue live TUI size calculations separately from discovery so large
