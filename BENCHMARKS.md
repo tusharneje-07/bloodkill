@@ -85,6 +85,56 @@ utilization values are coarse. The wall-time values include process startup
 and the `time` wrapper; they are a separate three-run sample from the
 seven-run discovery comparison above.
 
+### Apparent-size traversal against disk-usage tools
+
+Five warm-cache runs on 2026-12-28 used the same dependency-only tree on
+Linux x86_64 (kernel 7.3.11-300.fc45) over NTFS3 on `/dev/nvme0n1p4`. The tree
+contained 64 `node_modules` directories, 8,192 regular files, and exactly
+33,554,432 apparent file bytes. There were no symlinks or hard links. The
+fixture's project wrappers contained no other entries, so every tool traversed
+the same descendants. BloodKill used its default work-stealing pool. Times
+include process startup and output formatting. Peak RSS is from GNU `time`.
+
+| Tool | Version | Median wall | Median user CPU | Median system CPU | Median peak RSS | Reported bytes | File-byte total matches? |
+|---|---|---:|---:|---:|---:|---:|:---:|
+| BloodKill | 0.1.0 | 5.99 ms | 0.00 s | 0.04 s | 3,048 KiB | 33,554,432 | yes |
+| dust | 1.2.8 | 31.84 ms | 0.03 s | 0.06 s | 10,248 KiB | 35,926,016 | no |
+| gdu | built from v6.0.0 tag (reports `development`) | 12.60 ms | 0.02 s | 0.07 s | 22,412 KiB | 33,554,432 | yes |
+| dua-cli | 3.2.0 | 14.84 ms | 0.00 s | 0.05 s | 4,644 KiB | 35,913,728 | no |
+| ncdu | 2.11.1 | 18.55 ms | 0.00 s | 0.01 s | 3,664 KiB | 33,554,432 | yes |
+
+The reference is the sum of regular-file apparent lengths, matching BloodKill's
+documented size field. gdu and ncdu matched that value. dust and dua-cli
+reported additional apparent directory metadata on this filesystem, so their
+timings are recorded as measurements but are excluded from direct speed
+comparisons. This is not a claim that one tool is generally faster: it is one
+small, warm-cache run set on one host. GNU `time` reports CPU in hundredths of
+a second, so the short-run CPU values are coarse. The reported byte totals are
+checked on every run before the harness prints a result.
+
+Raw wall-time samples, milliseconds:
+
+- BloodKill: 7.36, 6.27, 5.79, 5.99, 5.89
+- dust: 30.95, 31.84, 32.75, 31.30, 32.73
+- gdu: 13.13, 12.60, 13.85, 12.13, 12.48
+- dua-cli: 12.46, 16.88, 15.48, 10.93, 14.84
+- ncdu: 20.41, 17.63, 18.67, 16.21, 18.55
+
+Recreate a fresh fixture and run the comparison with:
+
+```sh
+blood build --release -o .tmp/bloodkill-bench
+python3 scripts/create_size_fixture.py .tmp/bench-size-run \
+  --projects 64 --packages 8 --files-per-package 16 --file-size 4096
+python3 scripts/bench_size_tools.py .tmp/bench-size-run \
+  --bin .tmp/bloodkill-bench -n 5
+```
+
+The harness uses installed `dust`, `gdu`, `dua`, and `ncdu` commands when
+available, and always includes BloodKill. It reports each tool version, wall
+samples, CPU time, peak RSS, and byte-total validation. Add external tool
+install directories to `PATH` before running it.
+
 Reproduce the resource measurements after rebuilding the release executable:
 
 ```sh
