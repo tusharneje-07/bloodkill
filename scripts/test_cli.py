@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import os
 import subprocess
 import tempfile
 from pathlib import Path
@@ -52,5 +53,20 @@ with tempfile.TemporaryDirectory(prefix="bloodkill-cli-") as tmp:
     assert match["name"] == "node_modules", match
     assert match["path"] == str(root / "node_modules"), match
     assert match["size"] == len(b"cli integration"), match
+
+if hasattr(os, "geteuid") and os.geteuid() != 0:
+    with tempfile.TemporaryDirectory(prefix="bloodkill-permission-") as tmp:
+        root = Path(tmp)
+        blocked = root / "blocked"
+        (blocked / "node_modules" / "hidden").mkdir(parents=True)
+        os.chmod(blocked, 0)
+        try:
+            result = run("--path", str(root), "--json")
+        finally:
+            os.chmod(blocked, 0o700)
+        assert result.returncode == 0, (result.stdout, result.stderr)
+        report = json.loads(result.stdout)
+        assert report["errors"] > 0, report
+        assert report["matches"] == [], report
 
 print("ok: CLI validation, help/version, and JSON scan")
