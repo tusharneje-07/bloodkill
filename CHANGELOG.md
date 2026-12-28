@@ -4,6 +4,8 @@
 
 - Track each match's deletion status in JSON and show removed, previewed, and
   failed counts on the cleanup screen.
+- Add a Linux integration check that mutates thousands of project directories
+  during a JSON scan and verifies the scan returns valid output.
 
 ## 0.1.2 — 2026-12-28
 
