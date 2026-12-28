@@ -64,7 +64,16 @@ struct DeleteReport {
 }
 
 @derive(Show)
-enum TuiMsg { Redraw, Quit, Progress(u64, u64), Subtree(Vec<Match>, u64, u64), SizedBatch(Vec<Match>, u64), Finished(u64, u64) }
+enum TuiMsg {
+    Redraw,
+    Quit,
+    Progress(u64, u64),
+    Subtree(Vec<Match>, u64, u64),
+    SizedBatch(Vec<Match>, u64),
+    Finished(u64, u64),
+    CleanupProgress(u64, u64, str, DeleteReport),
+    CleanupFinished(DeleteReport),
+}
 
 struct TuiState {
     matches: Vec<Match>
@@ -84,6 +93,16 @@ struct TuiState {
     sort_dirty: bool
     one_file_system: bool
     root_device: u64
+}
+
+struct CleanupState {
+    completed: u64
+    total: u64
+    current_path: str
+    report: DeleteReport
+    finished: bool
+    dry_run: bool
+    frame: u64
 }
 
 fn defaults() -> Config {

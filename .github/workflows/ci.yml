@@ -45,6 +45,10 @@ jobs:
         run: python3 scripts/bench_tui.py "$RUNNER_TEMP/bloodkill-tui-fixture" -n 1 --bin /tmp/bloodkill-ci --resize-after-first
       - name: Verify CLI validation and JSON output
         run: python3 scripts/test_cli.py --bin /tmp/bloodkill-ci
+      - name: Verify confirmed TUI cleanup progress
+        run: python3 scripts/test_tui_cleanup.py --bin /tmp/bloodkill-ci
+      - name: Verify TUI cleanup dry-run safety
+        run: python3 scripts/test_tui_cleanup.py --dry-run --bin /tmp/bloodkill-ci
       - name: Verify benchmark resource capture
         run: python3 scripts/bench.py "$RUNNER_TEMP/bloodkill-tui-fixture" -n 1 --bin /tmp/bloodkill-ci --mode discovery
       - name: Verify binary

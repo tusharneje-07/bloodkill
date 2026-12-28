@@ -21,59 +21,48 @@ fn matches_identity(item: Match, stat: std.sys.Stat) -> bool {
     stat.kind == .Dir && item.dev == stat.dev && item.inode == stat.inode && item.inode_hi == stat.inode_hi
 }
 
-fn delete_confirmed(app: TuiState, dry_run: bool) -> DeleteReport needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
+fn delete_one(item: Match, app: TuiState, dry_run: bool) -> DeleteReport needs { std.sys.Fs, std.tasks.Tasks } {
     let report = DeleteReport { deleted: 0, would_delete: 0, apparent_bytes: 0, errors: 0 }
+    if protected_delete(item.path, item.name) { report.errors += 1; return report }
+    let before = try { std.sys.Fs.lstat(item.path)? } catch { std.sys.IoError { .. } => { report.errors += 1; return report } }
+    if before.kind != .Dir || !matches_identity(item, before) { report.errors += 1; return report }
+    let check = try { std.sys.Fs.lstat(item.path)? } catch { std.sys.IoError { .. } => { report.errors += 1; return report } }
+    if !same_identity(before, check) { report.errors += 1; return report }
+    let measured = size_dir(item.path, ScanState { matches: Vec.new<Match>(), seen: Set.new<str>(), directories: 0, errors: 0 }, app.one_file_system, app.root_device)
+    report.errors += measured.2.errors
+    if dry_run {
+        report.would_delete += 1
+        report.apparent_bytes += measured.0
+    } else {
+        let removed = try { std.sys.Fs.remove_tree(item.path)?; true } catch { std.sys.IoError { .. } => false }
+        if removed {
+            report.deleted += 1
+            report.apparent_bytes += measured.0
+        } else { report.errors += 1 }
+    }
+    report
+}
+
+fn delete_confirmed(app: TuiState, dry_run: bool, move sink: std.sync.Sink<TuiMsg>) -> DeleteReport needs { std.sys.Fs, std.tasks.Tasks } {
+    defer { std.sync.Sink.release(move sink) }
+    let report = DeleteReport { deleted: 0, would_delete: 0, apparent_bytes: 0, errors: 0 }
+    let total = app.selected.len()
+    let completed: u64 = 0
     for item in app.matches {
         if !app.selected.contains(item.path.clone()) { continue }
-        if protected_delete(item.path, item.name) {
-            std.sys.Stdio.eprintln("bloodkill: refusing unsafe delete: ${item.path}\n")
-            report.errors += 1
-            continue
-        }
-        let before = try { std.sys.Fs.lstat(item.path)? } catch { _ => {
-            std.sys.Stdio.eprintln("bloodkill: path disappeared: ${item.path}\n")
-            report.errors += 1
-            continue
-        } }
-        if before.kind != .Dir {
-            std.sys.Stdio.eprintln("bloodkill: refusing non-directory: ${item.path}\n")
-            report.errors += 1
-            continue
-        }
-        if !matches_identity(item, before) {
-            std.sys.Stdio.eprintln("bloodkill: refusing replaced path: ${item.path}\n")
-            report.errors += 1
-            continue
-        }
-        let check = try { std.sys.Fs.lstat(item.path)? } catch { _ => {
-            std.sys.Stdio.eprintln("bloodkill: could not revalidate: ${item.path}\n")
-            report.errors += 1
-            continue
-        } }
-        if !same_identity(before, check) {
-            std.sys.Stdio.eprintln("bloodkill: refusing changed path: ${item.path}\n")
-            report.errors += 1
-            continue
-        }
-        let measured = size_dir(item.path, ScanState { matches: Vec.new<Match>(), seen: Set.new<str>(), directories: 0, errors: 0 }, app.one_file_system, app.root_device)
-        if dry_run {
-            std.sys.Stdio.write_out("dry-run: would delete ${item.path}\n")?
-            report.would_delete += 1
-            report.apparent_bytes += measured.0
-        }
-        else {
-            let removed = try { std.sys.Fs.remove_tree(item.path)?; true } catch { std.sys.IoError { .. } => false }
-            if removed {
-                std.sys.Stdio.write_out("deleted ${item.path}\n")?
-                report.deleted += 1
-                report.apparent_bytes += measured.0
-            } else {
-                std.sys.Stdio.eprintln("bloodkill: failed to delete: ${item.path}\n")
-                report.errors += 1
-            }
-        }
-        report.errors += measured.2.errors
+        let one = delete_one(item, app, dry_run)
+        report.deleted += one.deleted
+        report.would_delete += one.would_delete
+        report.apparent_bytes += one.apparent_bytes
+        report.errors += one.errors
+        completed += 1
+        let progress = sink.share()
+        let _ = std.sync.Sink.send(progress, TuiMsg.CleanupProgress(completed, total, item.path.clone(), report))
+        std.sync.Sink.release(move progress)
     }
+    let finish = sink.share()
+    let _ = std.sync.Sink.send(finish, TuiMsg.CleanupFinished(report))
+    std.sync.Sink.release(move finish)
     report
 }
 

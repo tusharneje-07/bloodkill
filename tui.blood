@@ -312,6 +312,40 @@ fn tui_draw(mut app: TuiState, mut view: tui.View<TuiMsg>) {
     emit_batatui(mut view, frame)
 }
 
+fn cleanup_draw(mut app: CleanupState, mut view: tui.View<TuiMsg>) {
+    app.frame += 1
+    let width = view.width().to_u64()
+    let height = view.height().to_u64()
+    let area = batatui.rect(0, 0, width, height)
+    let frame = batatui.Frame { buffer: batatui.Buffer.new(area), count: app.frame }
+    frame.buffer.paint(area, batatui.Style { fg: blood_cream(), bg: blood_ink() })
+    let block = batatui.Block {
+        title: if app.dry_run { " BLOODKILL · DRY RUN " } else { " BLOODKILL · CLEANUP " },
+        kind: .Rounded,
+        style: batatui.Style { fg: blood_cream(), bg: blood_wine() },
+        border_style: batatui.Style { fg: blood_coral() },
+    }
+    block.render(area, mut frame.buffer)
+    let inner = block.inner(area)
+    let pulse = match app.frame % 4 { 0 => "◈", 1 => "◆", 2 => "◇", _ => "◆" }
+    let status = if app.finished { "CLEANUP COMPLETE" } else if app.dry_run { "PREVIEWING SELECTED DIRECTORIES" } else { "REMOVING SELECTED DIRECTORIES" }
+    frame.buffer.write(inner.row(0), "$pulse  $status", batatui.Style { fg: blood_coral(), add: batatui.BOLD })
+    let ratio = if app.total == 0 { 1.0 } else { app.completed.to_f64() / app.total.to_f64() }
+    let label = "${app.completed}/${app.total} directories · ${human_size(app.report.apparent_bytes)}"
+    batatui.Gauge {
+        ratio,
+        unicode: true,
+        label: .Some(batatui.plain(label)),
+        gauge_style: batatui.Style { fg: blood_cream(), bg: blood_garnet() },
+    }.render(inner.row(1), mut frame.buffer)
+    frame.buffer.write(inner.row(2), app.current_path, batatui.Style { fg: blood_peach() })
+    let count_label = if app.dry_run { "would remove ${app.report.would_delete}" } else { "removed ${app.report.deleted}" }
+    frame.buffer.write(inner.row(3), "$count_label · ${app.report.errors} skipped", batatui.Style { fg: blood_muted() })
+    let footer = if app.finished { " q  close  ·  estimates use apparent file bytes " } else { "  cleanup runs in the background · please wait  " }
+    frame.buffer.write(inner.row(inner.h - 1), footer, batatui.Style { fg: blood_ink(), bg: blood_peach(), add: batatui.BOLD })
+    emit_batatui(mut view, frame)
+}
+
 fn focus_background(frame: u64) -> batatui.Color {
     match frame % 6 {
         0 | 5 => blood_garnet(),
@@ -348,7 +382,35 @@ fn tui_on(mut app: TuiState, move msg: TuiMsg) -> tui.Action {
             tui.Action.None
         },
         TuiMsg.Finished(dirs, errors) => { app.directories_scanned = dirs; app.errors = errors; app.scan_finished = true; tui.Action.Redraw },
+        TuiMsg.CleanupProgress(_, _, _, _) | TuiMsg.CleanupFinished(_) => tui.Action.None,
     }
+}
+
+fn cleanup_on(mut app: CleanupState, move msg: TuiMsg) -> tui.Action {
+    match move msg {
+        TuiMsg.CleanupProgress(completed, total, path, report) => {
+            app.completed = completed
+            app.total = total
+            app.current_path = path
+            app.report = report
+            tui.Action.Redraw
+        },
+        TuiMsg.CleanupFinished(report) => {
+            app.report = report
+            app.completed = app.total
+            app.finished = true
+            tui.Action.Redraw
+        },
+        _ => tui.Action.None,
+    }
+}
+
+fn cleanup_event(mut app: CleanupState, ev: terminal.Event, _input: [u8]) -> tui.Action {
+    if !app.finished { return tui.Action.None }
+    if ev is terminal.Event.Key { code, kind, .. } {
+        if kind != terminal.KEY_RELEASE && (code == 'q' || code == terminal.KEY_ENTER || code == terminal.KEY_ESCAPE) { return tui.Action.Quit }
+    }
+    tui.Action.None
 }
 
 fn tui_event(mut app: TuiState, ev: terminal.Event, _input: [u8]) -> tui.Action {
@@ -464,5 +526,44 @@ fn run_tui(config: Config, dry_run: bool) -> TuiState needs {
     }
     std.sync.Sink.release(move sink)
     app
+}
+
+fn run_cleanup_tui(app: TuiState, dry_run: bool) -> DeleteReport needs {
+    terminal.HostSys,
+    terminal.TermWakeCtlSys,
+    terminal.TermWakeSys,
+    std.os.Libc,
+    std.os.ExitCleanup,
+    std.sys.Fs,
+    std.sys.Env,
+    std.tasks.Tasks,
+} {
+    let channel = std.sync.Channel.new<TuiMsg>(64u64)
+    let sink = channel.sink()
+    let report = scope {
+        let worker = fork {
+            std.tasks.fiber_sleep(100_000_000u64)
+            delete_confirmed(app, dry_run, sink.share())
+        }
+        let state = CleanupState {
+            completed: 0,
+            total: app.selected.len(),
+            current_path: "Preparing cleanup…",
+            report: DeleteReport { deleted: 0, would_delete: 0, apparent_bytes: 0, errors: 0 },
+            finished: false,
+            dry_run,
+            frame: 0,
+        }
+        let caps = terminal.caps_from_env()
+        let runtime = tui.Runtime.new<TuiMsg>(80u16, 24u16, ui.tokens.Theme.Dark, caps, tui.RunConfig { title: "BloodKill cleanup", tick_ms: 160u64 })
+        let wake = terminal.WakeChannel.open()
+        let _ = tui.run(mut runtime, mut state, tui.RunConfig { title: "BloodKill cleanup", tick_ms: 160u64 }, wake, channel, cleanup_draw, cleanup_on, cleanup_event)
+        terminal.WakeChannel.close(move wake)
+        let report = std.tasks.Task.join_ok(move worker)
+        std.sync.Channel.release(move channel)
+        report
+    }
+    std.sync.Sink.release(move sink)
+    report
 }
 

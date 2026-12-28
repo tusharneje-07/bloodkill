@@ -55,6 +55,7 @@ Convenience targets are also available:
     make lint
     make test
     python3 scripts/test_cli.py --bin "$HOME/.local/bin/bloodkill"
+    python3 scripts/test_tui_cleanup.py --bin "$HOME/.local/bin/bloodkill"
     make build
     make fixture
     make cli PATH_ARG=.tmp/bloodkill-fixture
@@ -109,10 +110,12 @@ starting a scan.
 Deletion permits configured match names, refuses system-critical parent paths,
 never follows symlinks during scanning, and checks the target's device/inode
 against the identity captured during discovery immediately before remove_tree.
-Failures are reported per target. After confirmation, BloodKill reports deleted
-and skipped counts plus apparent bytes removed, measured immediately before
-cleanup. The estimate is not allocated-block or guaranteed physical-reclaim
-accounting.
+After confirmation, a cleanup screen shows each target as it is processed,
+including skipped targets and a running apparent-byte total. It stays open on
+the final report; press q, Enter, or Esc to close it. BloodKill also prints the
+deleted and skipped counts after terminal restoration. The apparent-byte
+estimate is measured immediately before cleanup; it is not allocated-block or
+guaranteed physical-reclaim accounting.
 
 ## Size semantics
 

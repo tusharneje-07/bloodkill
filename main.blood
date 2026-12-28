@@ -19,7 +19,7 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError } {
         } else {
             let app = run_tui(config, config.dry_run)
             if app.confirmed {
-                let report = delete_confirmed(app, config.dry_run)?
+                let report = run_cleanup_tui(app, config.dry_run)
                 if config.dry_run {
                     std.sys.Stdio.write_out("dry-run: ${report.would_delete} directories, ${human_size(report.apparent_bytes)} apparent bytes would be removed; ${report.errors} skipped\n")?
                 } else {
@@ -122,6 +122,28 @@ test "size result labels distinguish partial and unmeasured totals" {
     assert display_size(partial) == "~128 B"
     assert display_size(omitted) == "not measured"
     assert size_status_text(.Omitted) == "skipped"
+}
+
+test "cleanup TUI tracks each selected directory and keeps its final report" {
+    let state = CleanupState {
+        completed: 0,
+        total: 2,
+        current_path: "",
+        report: DeleteReport { deleted: 0, would_delete: 0, apparent_bytes: 0, errors: 0 },
+        finished: false,
+        dry_run: false,
+        frame: 0,
+    }
+    let progress = DeleteReport { deleted: 1, would_delete: 0, apparent_bytes: 4096, errors: 0 }
+    let _ = cleanup_on(mut state, TuiMsg.CleanupProgress(1, 2, "/project/a/node_modules", progress))
+    assert state.completed == 1
+    assert state.current_path == "/project/a/node_modules"
+    assert state.report.apparent_bytes == 4096
+    let finished = DeleteReport { deleted: 2, would_delete: 0, apparent_bytes: 8192, errors: 1 }
+    let _ = cleanup_on(mut state, TuiMsg.CleanupFinished(finished))
+    assert state.finished
+    assert state.completed == 2
+    assert state.report.errors == 1
 }
 
 test "human size formatting" {
@@ -327,7 +349,24 @@ test "dry-run preserves selected directories and confirmed deletion removes sele
         selected.insert("/fixture/project/target")
         selected.insert("/usr/node_modules")
         let dry_app = TuiState { matches, selected, cursor: 0, confirm: true, confirm_offset: 0, confirmed: true, dry_run: true, frame: 0, directories_scanned: 3, errors: 0, scan_finished: true, sort: "size", filter: "", searching: false, sort_dirty: false, one_file_system: false, root_device: 0 }
-        let dry_report = delete_confirmed(dry_app, true)?
+        let dry_channel = std.sync.Channel.new<TuiMsg>(16u64)
+        let dry_sink = dry_channel.sink()
+        defer { std.sync.Sink.release(move dry_sink); std.sync.Channel.release(move dry_channel) }
+        let dry_report = delete_confirmed(dry_app, true, dry_sink.share())
+        let progress_events: u64 = 0
+        let finished_event = false
+        loop {
+            match dry_channel.try_recv() {
+                .Ok(message) => match move message {
+                    TuiMsg.CleanupProgress(_, _, _, _) => progress_events += 1,
+                    TuiMsg.CleanupFinished(report) => finished_event = report.would_delete == 2,
+                    _ => (),
+                },
+                .Err(_) => break,
+            }
+        }
+        assert progress_events == 3
+        assert finished_event
         assert dry_report.would_delete == 2
         assert dry_report.apparent_bytes == 10
         assert dry_report.errors == 1
@@ -343,7 +382,10 @@ test "dry-run preserves selected directories and confirmed deletion removes sele
         selected.insert("/fixture/project/target")
         selected.insert("/usr/node_modules")
         let app = TuiState { matches, selected, cursor: 0, confirm: true, confirm_offset: 0, confirmed: true, dry_run: false, frame: 0, directories_scanned: 3, errors: 0, scan_finished: true, sort: "size", filter: "", searching: false, sort_dirty: false, one_file_system: false, root_device: 0 }
-        let report = delete_confirmed(app, false)?
+        let channel = std.sync.Channel.new<TuiMsg>(16u64)
+        let sink = channel.sink()
+        defer { std.sync.Sink.release(move sink); std.sync.Channel.release(move channel) }
+        let report = delete_confirmed(app, false, sink.share())
         assert report.deleted == 2
         assert report.apparent_bytes == 10
         assert report.errors == 1
@@ -365,7 +407,10 @@ test "confirmed deletion refuses a directory replaced after discovery" {
         let selected = Set.new<str>()
         selected.insert("/fixture/project/node_modules")
         let app = TuiState { matches, selected, cursor: 0, confirm: true, confirm_offset: 0, confirmed: true, dry_run: false, frame: 0, directories_scanned: 1, errors: 0, scan_finished: true, sort: "size", filter: "", searching: false, sort_dirty: false, one_file_system: false, root_device: 0 }
-        let report = delete_confirmed(app, false)?
+        let channel = std.sync.Channel.new<TuiMsg>(16u64)
+        let sink = channel.sink()
+        defer { std.sync.Sink.release(move sink); std.sync.Channel.release(move channel) }
+        let report = delete_confirmed(app, false, sink.share())
         assert report.deleted == 0
         assert report.errors == 1
         assert std.sys.Fs.exists("/fixture/project/node_modules")?
@@ -389,7 +434,10 @@ test "confirmed deletion unlinks internal symlinks without removing their target
         let selected = Set.new<str>()
         selected.insert(dependency.clone())
         let app = TuiState { matches, selected, cursor: 0, confirm: true, confirm_offset: 0, confirmed: true, dry_run: false, frame: 0, directories_scanned: 1, errors: 0, scan_finished: true, sort: "size", filter: "", searching: false, sort_dirty: false, one_file_system: false, root_device: 0 }
-        let report = delete_confirmed(app, false)?
+        let channel = std.sync.Channel.new<TuiMsg>(16u64)
+        let sink = channel.sink()
+        defer { std.sync.Sink.release(move sink); std.sync.Channel.release(move channel) }
+        let report = delete_confirmed(app, false, sink.share())
         assert report.deleted == 1
         assert report.errors == 0
         assert !std.sys.Fs.exists(dependency)?
