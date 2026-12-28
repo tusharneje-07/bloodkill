@@ -41,17 +41,23 @@ maximum RSS, 0.20 s system CPU time, 0.02 s user CPU time, and 1,614% CPU as
 reported by `/usr/bin/time -v`; short-run timing resolution is coarse. The
 parallel-discovery release binary was 1,321,496 bytes.
 
-### Discovery-only comparison with `fd`
+### Discovery-only comparison with `fd` and npkill
 
-Seven warm-cache runs used the deep fixture above on the same Linux x86_64
-host. Both tools searched the same root for directories named `node_modules`,
-`venv`, or `.venv`; BloodKill used `--discovery-only` and `fd` used hidden,
-no-ignore directory matching. Both returned 64 paths. BloodKill's median
-process-and-scan time was 13.73 ms and `fd`'s was 18.10 ms in this run. This
-single local fixture is not evidence of a general speed advantage.
+Seven warm-cache runs on 2026-12-28 used the deep fixture above on Linux
+x86_64 (kernel 7.3.11-300.fc45). BloodKill was 0.1.0, `fd` was 10.5.2, and
+npkill was 1.0.0 under Node v26.15.1. All three
+searched the same root for `node_modules`, `venv`, and `.venv`; BloodKill used
+`--discovery-only`, `fd` used hidden no-ignore directory matching, and npkill
+used `--no-stats --json-stream --no-ignore-default`.
+Each command returned 64 paths. Timings include executable startup as well as
+the discovery scan. Median process-to-exit times were 14.67 ms for BloodKill,
+18.61 ms for `fd`, and 195.75 ms for npkill on this fixture. This result is
+limited to this machine, workload, and tool versions; it does not establish a
+general performance ranking.
 
-- BloodKill: 0.016087, 0.014207, 0.014458, 0.012338, 0.013688, 0.013440, 0.013728
-- fd: 0.022126, 0.020072, 0.018018, 0.018085, 0.018100, 0.016998, 0.018910
+- BloodKill: 0.015148, 0.015053, 0.013870, 0.014085, 0.013973, 0.014689, 0.014673
+- fd: 0.019157, 0.018609, 0.018164, 0.016615, 0.019197, 0.016783, 0.020766
+- npkill 1.0.0: 0.202633, 0.195749, 0.194414, 0.201498, 0.194479, 0.189433, 0.198420
 
 ### Raw samples
 
@@ -203,9 +209,11 @@ PY
 python3 scripts/bench_tui.py .tmp/bench-live -n 5 --bin .tmp/bloodkill
 python3 scripts/bench_tui.py .tmp/bench-live -n 1 --bin .tmp/bloodkill --quit-after-first
 python3 scripts/bench_discovery_compare.py .tmp/bench-deep -n 7 --bin .tmp/bloodkill
+NP_KILL="$(npm exec --yes --package=npkill@1.0.0 -- sh -c 'command -v npkill')"
+python3 scripts/bench_discovery_compare.py .tmp/bench-deep -n 7 --bin .tmp/bloodkill --npkill "$NP_KILL"
 ```
 
 `scripts/bench.py` reports wall time and result counts. It does
 not yet measure terminal frame latency, cold-cache behavior, disk variation,
-or comparative full scans. The `fd` numbers above cover discovery only;
-npkill, dust, gdu, dua-cli, and ncdu were unavailable on this host.
+or comparable full scans. The `fd` and npkill numbers above cover discovery
+only. dust, gdu, dua-cli, and ncdu were unavailable on this host.

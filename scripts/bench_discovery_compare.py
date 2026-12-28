@@ -13,6 +13,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("path", help="directory tree to scan")
 parser.add_argument("--bin", default="./bloodkill", help="BloodKill executable")
 parser.add_argument("--fd", default="fd", help="fd executable")
+parser.add_argument("--npkill", help="npkill executable; leave unset to omit it")
 parser.add_argument("-n", "--runs", type=int, default=7)
 args = parser.parse_args()
 if args.runs < 1:
@@ -30,6 +31,16 @@ commands = {
     "fd": [fd, "--hidden", "--no-ignore", "--type", "d",
            r"^(node_modules|venv|\.venv)$", root],
 }
+if args.npkill:
+    npkill = shutil.which(args.npkill)
+    if npkill is None and Path(args.npkill).is_file():
+        npkill = str(Path(args.npkill).resolve())
+    if npkill is None:
+        parser.error(f"npkill executable not found: {args.npkill}")
+    commands["npkill"] = [
+        npkill, "--directory", root, "--targets", "node_modules,venv,.venv",
+        "--no-stats", "--json-stream", "--no-ignore-default",
+    ]
 samples = {name: [] for name in commands}
 counts = {}
 for run_index in range(args.runs):
@@ -47,7 +58,11 @@ for run_index in range(args.runs):
                 raise RuntimeError("BloodKill output omitted its match count")
             count = int(match.group(1))
         else:
-            count = sum(bool(line) for line in result.stdout.splitlines())
+            lines = [line for line in result.stdout.splitlines() if line]
+            if name == "npkill":
+                for line in lines:
+                    json.loads(line)["result"]["path"]
+            count = len(lines)
         if name in counts and counts[name] != count:
             raise RuntimeError(f"{name} returned inconsistent result counts")
         counts[name] = count
@@ -62,8 +77,8 @@ print(json.dumps({
     "seconds": samples,
     "median_seconds": {name: statistics.median(values)
                        for name, values in samples.items()},
-    "speed_ratio_fd_over_bloodkill": (
-        statistics.median(samples["fd"])
-        / statistics.median(samples["bloodkill"])
-    ),
+    "reference_over_bloodkill_ratio": {
+        name: statistics.median(values) / statistics.median(samples["bloodkill"])
+        for name, values in samples.items() if name != "bloodkill"
+    },
 }, indent=2))
