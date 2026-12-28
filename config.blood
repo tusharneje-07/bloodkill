@@ -144,7 +144,7 @@ fn parse_args(move args: Vec<str>) -> Config needs { std.sys.Stdio, std.sys.Proc
             return config
         }
         if arg == "--version" {
-            std.sys.Stdio.write_out("bloodkill 0.1.0\n")?
+            std.sys.Stdio.write_out("bloodkill 0.1.1\n")?
             std.sys.Process.exit(0)
             return config
         }

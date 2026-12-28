@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.1 — 2026-12-28
+
+- Queue live TUI size calculations separately from discovery so large
+  dependency trees do not hold up later matches on the same traversal branch.
+- Bound size workers to the Blood task-pool width and the requested
+  `--threads` limit, with a bounded work queue and backpressure.
+- Preserve discovery-only TUI results and add coverage for queue backpressure.
+- Record a same-fixture comparison with the published 0.1.0 executable.
+
 ## 0.1.0 — 2026-12-28
 
 - First stable Linux release of the BloodKill Blood package.
