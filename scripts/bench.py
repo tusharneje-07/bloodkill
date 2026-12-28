@@ -55,6 +55,8 @@ median_wall = statistics.median(samples)
 median_user = statistics.median(item["user_seconds"] for item in resource_samples)
 median_system = statistics.median(item["system_seconds"] for item in resource_samples)
 median_rss = statistics.median(item["peak_rss_kib"] for item in resource_samples)
+files_counted = sum(item["files"] for item in last["matches"])
+apparent_bytes = sum(item["size"] for item in last["matches"])
 print(json.dumps({
     "mode": args.mode,
     "threads": args.threads,
@@ -64,8 +66,12 @@ print(json.dumps({
     "seconds": samples,
     "median_seconds": median_wall,
     "directories_scanned": last["directories_scanned"],
+    "errors": last["errors"],
     "matches": len(last["matches"]),
+    "files_counted": files_counted,
+    "apparent_bytes": apparent_bytes,
     "median_directories_per_second": last["directories_scanned"] / median_wall,
+    "median_files_per_second": files_counted / median_wall,
     "resource_samples": resource_samples,
     "median_user_seconds": median_user,
     "median_system_seconds": median_system,

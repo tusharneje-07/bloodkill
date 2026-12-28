@@ -326,7 +326,41 @@ NP_KILL="$(npm exec --yes --package=npkill@1.0.0 -- sh -c 'command -v npkill')"
 python3 scripts/bench_discovery_compare.py .tmp/bench-deep -n 7 --bin .tmp/bloodkill --npkill "$NP_KILL"
 ```
 
-`scripts/bench.py` reports wall time and result counts. It does
-not yet measure terminal frame latency, cold-cache behavior, disk variation,
-or comparable full scans. The `fd` and npkill numbers above cover discovery
-only. dust, gdu, dua-cli, and ncdu were unavailable on this host.
+`scripts/bench.py` reports wall time, CPU time, peak RSS, and result counts.
+The `fd` and npkill comparison above covers discovery only; the disk-usage
+tools have a separate apparent-size comparison. No deliberate page-cache drop
+was performed, so cold-cache results are not available. The real-project and
+million-entry runs are on the NVMe volume; there is no HDD comparison from
+this host.
+
+### Million-entry scan
+
+Three discovery-only and combined scans used a controlled tree on 2026-12-28
+on the same Linux x86_64, kernel 7.3.11-300.fc45, NTFS3 NVMe volume. It had
+1,000 `node_modules` directories, each containing 1,000 one-byte regular
+files: 1,000,000 file entries and 1,000,000 apparent file bytes total. There
+were no symlinks or hard links. The scan found all 1,000 matches with zero
+reported errors. Discovery-only stops at each dependency directory, so it
+does not enumerate the million files; the combined mode does.
+
+| Mode | Raw wall samples | Median wall | Median user CPU | Median system CPU | Median peak RSS | Files counted | Files/second |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Discovery only | 11.0, 7.4, 6.8 ms | 7.4 ms | 0.00 s | 0.01 s | 3,736 KiB | 0 | — |
+| Discovery + size | 659.7, 518.7, 521.8 ms | 521.8 ms | 0.31 s | 10.73 s | 6,388 KiB | 1,000,000 | 1.92 million |
+
+The combined throughput is counted file entries divided by process wall time,
+including startup. GNU `time` CPU counters are coarse; system CPU totals
+aggregate work across workers and can exceed elapsed wall time. A one-run PTY
+scan of the same fixture showed its first row at 163.7 ms and completion at
+1.127 s. This is a single responsiveness sample, not a median.
+
+Recreate the fixture and reproduce the two CLI measurements with:
+
+```sh
+python3 scripts/create_size_fixture.py .tmp/bench-million \
+  --projects 1000 --packages 1 --files-per-package 1000 --file-size 1
+python3 scripts/bench.py .tmp/bench-million -n 3 \
+  --bin .tmp/bloodkill --mode discovery
+python3 scripts/bench.py .tmp/bench-million -n 3 --bin .tmp/bloodkill
+python3 scripts/bench_tui.py .tmp/bench-million -n 1 --bin .tmp/bloodkill
+```

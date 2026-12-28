@@ -26,9 +26,8 @@ The current implementation includes:
 The measurements in BENCHMARKS.md are limited to the workloads and tools
 available on the recorded host. The disk-usage comparison checks apparent
 file-byte totals and identifies tools whose reported totals also include
-directory metadata. Cold-cache runs, million-entry workloads, and HDD
-comparisons remain open benchmark work; BloodKill makes no general speed
-ranking claim.
+directory metadata. Cold-cache runs and HDD comparisons remain open benchmark
+work; BloodKill makes no general speed ranking claim.
 
 ## Build
 
