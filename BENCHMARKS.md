@@ -116,6 +116,9 @@ COMPLETE` screen was 814.7 ms. Results appeared during the scan, about 652 ms
 before completion by the difference between medians. The first row is visible
 on the first scheduled 160 ms TUI redraw. `bench_tui.py` verifies the result row,
 completion state, clean exit, and alternate-screen restoration.
+The same PTY harness's `--quit-after-first` mode sends `q` before the
+completion screen and verifies clean cancellation and terminal restoration;
+CI runs that mode against its generated 1,500-project fixture.
 
 - first visible result: 0.162921, 0.162241, 0.163589, 0.162420, 0.163018
 - scan complete: 1.455407, 0.813928, 0.814713, 0.813717, 0.818616
@@ -198,6 +201,7 @@ for i in range(1500):
     (target / 'payload.bin').write_bytes(bytes([i % 251]) * 4096)
 PY
 python3 scripts/bench_tui.py .tmp/bench-live -n 5 --bin .tmp/bloodkill
+python3 scripts/bench_tui.py .tmp/bench-live -n 1 --bin .tmp/bloodkill --quit-after-first
 python3 scripts/bench_discovery_compare.py .tmp/bench-deep -n 7 --bin .tmp/bloodkill
 ```
 

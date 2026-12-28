@@ -29,5 +29,17 @@ jobs:
           blood test --engine native
           blood lint main.blood
           blood build --release -o /tmp/bloodkill-ci
+      - name: Verify live TUI cancellation
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"]) / "bloodkill-tui-fixture"
+          for i in range(1500):
+              target = root / f"project-{i:04d}" / "node_modules" / "pkg"
+              target.mkdir(parents=True, exist_ok=True)
+              (target / "payload.bin").write_bytes(b"x" * 4096)
+          PY
+          python3 scripts/bench_tui.py "$RUNNER_TEMP/bloodkill-tui-fixture" -n 1 --bin /tmp/bloodkill-ci --quit-after-first
       - name: Verify binary
         run: bloodkill --version

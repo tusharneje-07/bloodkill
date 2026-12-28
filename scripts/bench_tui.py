@@ -20,6 +20,8 @@ parser.add_argument("-n", "--runs", type=int, default=5)
 parser.add_argument("--timeout", type=float, default=60.0)
 parser.add_argument("--cols", type=int, default=140)
 parser.add_argument("--rows", type=int, default=40)
+parser.add_argument("--quit-after-first", action="store_true",
+                    help="send q after the first visible match to verify cancellation")
 args = parser.parse_args()
 if args.runs < 1:
     parser.error("--runs must be positive")
@@ -49,7 +51,7 @@ for _ in range(args.runs):
     completed = None
     deadline = started + args.timeout
     try:
-        while completed is None and time.perf_counter() < deadline:
+        while (first_result is None or (not args.quit_after_first and completed is None)) and time.perf_counter() < deadline:
             ready, _, _ = select.select([master], [], [], 0.05)
             if ready:
                 try:
@@ -59,9 +61,15 @@ for _ in range(args.runs):
             now = time.perf_counter()
             if first_result is None and re.search(rb"/project-[0-9]+/node_modules", data):
                 first_result = now - started
+                if args.quit_after_first:
+                    if b"COMPLETE" in data:
+                        raise RuntimeError("fixture completed before cancellation could be tested")
+                    break
             if b"COMPLETE" in data:
                 completed = now - started
-        if completed is None:
+        if first_result is None:
+            raise TimeoutError(f"no visible result within {args.timeout:g}s")
+        if not args.quit_after_first and completed is None:
             raise TimeoutError(f"TUI scan did not complete within {args.timeout:g}s")
         os.write(master, b"q")
         process.wait(timeout=5)
@@ -77,7 +85,8 @@ for _ in range(args.runs):
         if first_result is None:
             raise RuntimeError("no visible project node_modules row was observed")
         first_samples.append(first_result)
-        complete_samples.append(completed)
+        if completed is not None:
+            complete_samples.append(completed)
     finally:
         if process.poll() is None:
             process.kill()
@@ -88,9 +97,12 @@ print(json.dumps({
     "binary": exe,
     "root": root,
     "runs": args.runs,
+    "quit_after_first": args.quit_after_first,
     "terminal": {"columns": args.cols, "rows": args.rows},
     "first_visible_result_seconds": first_samples,
     "first_visible_result_median_seconds": statistics.median(first_samples),
     "scan_complete_seconds": complete_samples,
-    "scan_complete_median_seconds": statistics.median(complete_samples),
+    "scan_complete_median_seconds": (
+        statistics.median(complete_samples) if complete_samples else None
+    ),
 }, indent=2))

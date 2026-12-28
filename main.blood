@@ -226,12 +226,14 @@ fn age_days(meta: std.sys.Stat) -> u64 needs { std.sys.Clock } {
     ((now_ns - meta.modified.ns) / 86_400_000_000_000).to_u64()
 }
 
-fn size_dir(path: str, move state: ScanState, one_file_system: bool, root_device: u64) -> (u64, u64, ScanState) needs { std.sys.Fs } {
+fn size_dir(path: str, move state: ScanState, one_file_system: bool, root_device: u64) -> (u64, u64, ScanState) needs { std.sys.Fs, std.tasks.Tasks } {
+    if std.tasks.scope_cancelled() { return (0, 0, state) }
     let (entries, unreadable) = list_or_empty(path)
     if unreadable { state.errors += 1 }
     let total: u64 = 0
     let files: u64 = 0
     for entry in entries {
+        if std.tasks.scope_cancelled() { break }
         let child = std.path.join(path, entry.name)
         let .Some(stat) = stat_or_none(child) else { state.errors += 1; continue }
         if stat.kind == .Symlink { continue }
@@ -250,12 +252,13 @@ fn size_dir(path: str, move state: ScanState, one_file_system: bool, root_device
     (total, files, state)
 }
 
-fn scan(path: str, move state: ScanState, config: Config) -> ScanState needs { std.sys.Fs, std.sys.Clock } {
-    if should_skip(path, config.full) { return state }
+fn scan(path: str, move state: ScanState, config: Config) -> ScanState needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    if std.tasks.scope_cancelled() || should_skip(path, config.full) { return state }
     let (entries, unreadable) = list_or_empty(path)
     if unreadable { state.errors += 1 }
     state.directories += 1
     for entry in entries {
+        if std.tasks.scope_cancelled() { break }
         let child = std.path.join(path, entry.name)
         if excluded(child, config) { continue }
         if entry.kind != .Dir { continue }
@@ -280,12 +283,12 @@ fn scan(path: str, move state: ScanState, config: Config) -> ScanState needs { s
     state
 }
 
-fn measure_match(item: Match, one_file_system: bool, root_device: u64) -> (Match, u64) needs { std.sys.Fs } {
+fn measure_match(item: Match, one_file_system: bool, root_device: u64) -> (Match, u64) needs { std.sys.Fs, std.tasks.Tasks } {
     let measured = size_dir(item.path, ScanState { matches: Vec.new<Match>(), seen: Set.new<str>(), directories: 0, errors: 0 }, one_file_system, root_device)
     (Match { name: item.name.clone(), path: item.path.clone(), size: measured.0, files: measured.1, age_days: item.age_days, dev: item.dev, inode: item.inode, inode_hi: item.inode_hi }, measured.2.errors)
 }
 
-fn measure_and_publish(item: Match, move sink: std.sync.Sink<TuiMsg>, one_file_system: bool, root_device: u64) -> (Match, u64) needs { std.sys.Fs } {
+fn measure_and_publish(item: Match, move sink: std.sync.Sink<TuiMsg>, one_file_system: bool, root_device: u64) -> (Match, u64) needs { std.sys.Fs, std.tasks.Tasks } {
     defer { std.sync.Sink.release(move sink) }
     let measured = measure_match(item, one_file_system, root_device)
     let publish = sink.share()
@@ -891,7 +894,7 @@ fn matches_identity(item: Match, stat: std.sys.Stat) -> bool {
     stat.kind == .Dir && item.dev == stat.dev && item.inode == stat.inode && item.inode_hi == stat.inode_hi
 }
 
-fn delete_confirmed(app: TuiState, dry_run: bool) -> DeleteReport needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+fn delete_confirmed(app: TuiState, dry_run: bool) -> DeleteReport needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
     let report = DeleteReport { deleted: 0, would_delete: 0, apparent_bytes: 0, errors: 0 }
     for item in app.matches {
         if !app.selected.contains(item.path.clone()) { continue }
@@ -1067,7 +1070,7 @@ test "human size formatting" {
 }
 
 test "scanner streams discoverable directory sizes without following children out of scope" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
         std.sys.Fs.make_dir_all("/fixture/node_modules/pkg")?
         std.sys.Fs.write("/fixture/node_modules/pkg/a", b"hello")?
         std.sys.Fs.write("/fixture/node_modules/pkg/b", b"123")?
@@ -1112,7 +1115,7 @@ test "one-file-system policy allows only the starting device" {
 }
 
 test "unreadable scan paths are counted and do not abort scanning" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
         let result = scan("/missing", ScanState { matches: Vec.new<Match>(), seen: Set.new<str>(), directories: 0, errors: 0 }, defaults())
         assert result.matches.is_empty()
         assert result.directories == 1
@@ -1121,7 +1124,7 @@ test "unreadable scan paths are counted and do not abort scanning" {
 }
 
 test "scanner ignores symbolic links during discovery and size walks" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
         std.sys.Fs.make_dir_all("/fixture/node_modules/pkg")?
         std.sys.Fs.write("/fixture/node_modules/pkg/real", b"abc")?
         std.sys.Fs.make_dir_all("/fixture/outside/node_modules/pkg")?
@@ -1139,7 +1142,7 @@ test "scanner ignores symbolic links during discovery and size walks" {
 
 @target(os: "linux")
 test "hard-linked files are counted once within a dependency directory" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let temp = std.test.TempDir.new()?
         let root = temp.path()
         defer { std.test.TempDir.close_quiet(move temp) }
@@ -1246,7 +1249,7 @@ test "deletion identity must match the scanned directory" {
 }
 
 test "dry-run preserves selected directories and confirmed deletion removes selected custom targets" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         std.sys.Fs.make_dir_all("/fixture/project/node_modules")?
         std.sys.Fs.make_dir_all("/fixture/project/target")?
         std.sys.Fs.make_dir_all("/fixture/project/keep")?
@@ -1289,7 +1292,7 @@ test "dry-run preserves selected directories and confirmed deletion removes sele
 }
 
 test "confirmed deletion refuses a directory replaced after discovery" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
         std.sys.Fs.make_dir_all("/fixture/project/node_modules")?
         let scanned = std.sys.Fs.lstat("/fixture/project/node_modules")?
         std.sys.Fs.remove_tree("/fixture/project/node_modules")?
