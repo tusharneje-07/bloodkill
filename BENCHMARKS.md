@@ -97,15 +97,16 @@ Raw deep-fixture samples, seconds:
 
 ### TUI responsiveness
 
-Five PTY runs against the deep fixture measured process startup to the first
-visible dependency row and to the `SCAN COMPLETE` screen. The median for both
-was 162.2 ms on a 140 by 40 terminal. The scan completed before the first
-scheduled 160 ms TUI redraw on this local fixture, so both events appeared in
-the same frame and have the same measured time here. `bench_tui.py` verifies
-the result row, completion state, clean exit, and alternate-screen restoration.
+Five PTY runs used a fixture with 1,500 projects, 1,500 dependency directories,
+and 1,500 4 KiB files. On a 140 by 40 terminal, the median time from process
+start to the first visible row was 162.9 ms; the median time to the `SCAN
+COMPLETE` screen was 814.7 ms. Results appeared during the scan, about 652 ms
+before completion by the difference between medians. The first row is visible
+on the first scheduled 160 ms TUI redraw. `bench_tui.py` verifies the result row,
+completion state, clean exit, and alternate-screen restoration.
 
-- first visible result: 0.162559, 0.162178, 0.163194, 0.161823, 0.161847
-- scan complete: 0.162559, 0.162178, 0.163194, 0.161823, 0.161847
+- first visible result: 0.162921, 0.162241, 0.163589, 0.162420, 0.163018
+- scan complete: 1.455407, 0.813928, 0.814713, 0.813717, 0.818616
 
 ### Reproduction
 
@@ -173,10 +174,18 @@ PY
 Use the same benchmark commands with `.tmp/bench-deep`. The serial baseline
 was built from commit `dc09387`; create a temporary worktree at that commit
 and build a second binary to reproduce the comparison.
-Measure interactive latency with:
+Measure interactive latency with a large fixture containing project-N paths:
 
 ```sh
-python3 scripts/bench_tui.py .tmp/bench-deep -n 5 --bin .tmp/bloodkill
+python3 - <<'PY'
+from pathlib import Path
+root = Path('.tmp/bench-live')
+for i in range(1500):
+    target = root / f'project-{i:04d}' / 'node_modules' / 'pkg'
+    target.mkdir(parents=True, exist_ok=True)
+    (target / 'payload.bin').write_bytes(bytes([i % 251]) * 4096)
+PY
+python3 scripts/bench_tui.py .tmp/bench-live -n 5 --bin .tmp/bloodkill
 ```
 
 `scripts/bench.py` reports wall time and result counts. It does
