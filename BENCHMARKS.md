@@ -341,7 +341,8 @@ on the same Linux x86_64, kernel 7.3.11-300.fc45, NTFS3 NVMe volume. It had
 files: 1,000,000 file entries and 1,000,000 apparent file bytes total. There
 were no symlinks or hard links. The scan found all 1,000 matches with zero
 reported errors. Discovery-only stops at each dependency directory, so it
-does not enumerate the million files; the combined mode does.
+does not enumerate the million files; the combined mode does. The release
+binary used for this scan was 1,324,792 bytes.
 
 | Mode | Raw wall samples | Median wall | Median user CPU | Median system CPU | Median peak RSS | Files counted | Files/second |
 |---|---|---:|---:|---:|---:|---:|---:|
