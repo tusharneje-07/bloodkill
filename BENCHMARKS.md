@@ -55,6 +55,12 @@ the discovery scan. Median process-to-exit times were 14.67 ms for BloodKill,
 limited to this machine, workload, and tool versions; it does not establish a
 general performance ranking.
 
+The npkill 1.0.0 walker explores depth-first in 10 ms slices and shares queued
+directories with idle workers. Its worker reports allocated blocks when the
+platform provides them (`blocks * 512`), while BloodKill reports apparent
+file lengths and de-duplicates hard links. Size-inclusive timings are
+therefore omitted because the reported quantities are not equivalent.
+
 - BloodKill: 0.015148, 0.015053, 0.013870, 0.014085, 0.013973, 0.014689, 0.014673
 - fd: 0.019157, 0.018609, 0.018164, 0.016615, 0.019197, 0.016783, 0.020766
 - npkill 1.0.0: 0.202633, 0.195749, 0.194414, 0.201498, 0.194479, 0.189433, 0.198420
