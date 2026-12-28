@@ -96,7 +96,9 @@ does not modify the filesystem.
 `--threads N` bounds concurrent root-subtree discovery and dependency-size
 walks in both modes. Omitting it uses Blood's work-stealing task pool. The TUI
 starts its background scan after opening, streams each match from its parallel
-traversal workers, and updates each row as its parallel size walk finishes.
+traversal workers, starts that match's size walk immediately, and applies the
+size update while other workers continue discovery. The bounded traversal pool
+keeps concurrent discovery and size work within the configured worker count.
 Relative exclude paths are resolved from the current working directory.
 The deletion confirmation lists selected paths and uses up/down to scroll them.
 `--one-file-system` skips directory subtrees on a different device than the

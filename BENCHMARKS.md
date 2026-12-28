@@ -227,19 +227,21 @@ Raw deep-fixture samples, seconds:
 
 Five PTY runs used a fixture with 1,500 projects, 1,500 dependency directories,
 and 1,500 4 KiB files. On a 140 by 40 terminal, the median time from process
-start to the first visible row was 162.9 ms; the median time to the `SCAN
-COMPLETE` screen was 814.7 ms. Results appeared during the scan, about 652 ms
-before completion by the difference between medians. The first row is visible
-on the first scheduled 160 ms TUI redraw. `bench_tui.py` verifies the result row,
-completion state, clean exit, and alternate-screen restoration.
-The same PTY harness's `--quit-after-first` mode sends `q` before the
-completion screen and verifies clean cancellation and terminal restoration;
-CI runs that mode against its generated 1,500-project fixture. A resize run
-started at 140 by 40 and changed to 100 by 24 after the first result; it
-completed in 814.2 ms and restored the terminal. CI runs this resize path too.
+start to the first visible row was 163.0 ms; the median time to the `SCAN
+COMPLETE` screen was 176.9 ms. The first row appeared before completion in
+these runs. This fixture is small enough to finish near the first scheduled
+160 ms TUI redraw, so the numbers do not represent responsiveness on a much
+larger tree. `bench_tui.py` verifies the result row, completion state, clean
+exit, and alternate-screen restoration. A separate native test verifies that
+size updates can interleave with later discoveries. The harness's
+`--quit-after-first` mode sends `q` before the completion screen and verifies
+clean cancellation and terminal restoration; CI runs that mode against its
+generated 1,500-project fixture. A resize run started at 140 by 40 and changed
+to 100 by 24 after the first result; it completed and restored the terminal.
+CI runs this resize path too.
 
-- first visible result: 0.162921, 0.162241, 0.163589, 0.162420, 0.163018
-- scan complete: 1.455407, 0.813928, 0.814713, 0.813717, 0.818616
+- first visible result: 0.162476, 0.164326, 0.163041, 0.162687, 0.163637
+- scan complete: 0.175366, 0.176891, 0.178714, 0.324024, 0.175295
 
 ### Reproduction
 

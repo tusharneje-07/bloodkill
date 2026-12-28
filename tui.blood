@@ -428,7 +428,6 @@ fn run_tui(config: Config, dry_run: bool) -> TuiState needs {
     let worker = fork {
         std.tasks.fiber_sleep(100_000_000u64)
         let state = scan_live_parallel(config.root, config, sink.share())
-        let state = size_live(move state, config, sink.share())
         let finish_sink = sink.share()
         let _ = std.sync.Sink.send(finish_sink, TuiMsg.Finished(state.directories, state.errors))
         std.sync.Sink.release(move finish_sink)

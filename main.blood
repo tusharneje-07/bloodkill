@@ -259,33 +259,34 @@ test "live parallel discovery streams complete match state" {
         let channel = std.sync.Channel.new<TuiMsg>(16u64)
         let sink = channel.sink()
         let config = defaults()
+        config.threads = 1
         let state = scan_live_parallel("/fixture", config, sink.share())
         assert state.matches.len() == 3
         assert state.directories == 4
+        for item in state.matches { assert item.size_status is .Complete }
         let streamed: u64 = 0
+        let size_events: u64 = 0
+        let size_seen = false
+        let discovery_after_size = false
         loop {
             match channel.try_recv() {
                 .Ok(message) => match move message {
-                    TuiMsg.Subtree(items, _, _) => streamed += items.len(),
+                    TuiMsg.Subtree(items, _, _) => {
+                        if !items.is_empty() && size_seen { discovery_after_size = true }
+                        streamed += items.len()
+                    },
+                    TuiMsg.SizedBatch(items, _) => {
+                        if !items.is_empty() { size_seen = true }
+                        size_events += items.len()
+                    },
                     _ => (),
                 },
                 .Err(_) => break,
             }
         }
         assert streamed == 3
-        let sized = size_live(move state, config, sink.share())
-        assert sized.matches.len() == 3
-        let size_events: u64 = 0
-        loop {
-            match channel.try_recv() {
-                .Ok(message) => match move message {
-                    TuiMsg.SizedBatch(items, _) => size_events += items.len(),
-                    _ => (),
-                },
-                .Err(_) => break,
-            }
-        }
         assert size_events == 3
+        assert discovery_after_size
         std.sync.Sink.release(move sink)
         std.sync.Channel.release(move channel)
     }

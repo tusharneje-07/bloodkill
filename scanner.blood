@@ -205,8 +205,13 @@ fn scan_live(path: str, move state: ScanState, config: Config, move sink: std.sy
             let item = Match { name: entry.name.clone(), path: child, size: 0, files: 0, age_days: age_days(meta), dev: meta.dev, inode: meta.inode, inode_hi: meta.inode_hi, size_status: if config.discovery_only { .Omitted } else { .Pending } }
             state.matches.push(item.clone())
             let publish = sink.share()
-            let _ = std.sync.Sink.send(publish, TuiMsg.Subtree([item], 0, 0))
+            let _ = std.sync.Sink.send(publish, TuiMsg.Subtree([item.clone()], 0, 0))
             std.sync.Sink.release(move publish)
+            if !config.discovery_only {
+                let measured = measure_and_publish(item, sink.share(), config.one_file_system, config.root_device)
+                state.errors += measured.1
+                state.matches[state.matches.len() - 1] = measured.0
+            }
         } else { state = scan_live(child, move state, config, sink.share()) }
     }
     state
@@ -238,6 +243,15 @@ fn scan_live_parallel(path: str, config: Config, move sink: std.sync.Sink<TuiMsg
     let root_sink = sink.share()
     let _ = std.sync.Sink.send(root_sink, TuiMsg.Subtree(state.matches.clone(), 1, state.errors))
     std.sync.Sink.release(move root_sink)
+    if !config.discovery_only {
+        let i: u64 = 0
+        while i < state.matches.len() {
+            let measured = measure_and_publish(state.matches[i].clone(), sink.share(), config.one_file_system, config.root_device)
+            state.errors += measured.1
+            state.matches[i] = measured.0
+            i += 1
+        }
+    }
     let parts = if roots.is_empty() { Vec.new<ScanState>() }
     else if config.threads == 0 {
         std.tasks.par_map_dynamic(roots.view_of(), 1u64, |child| {
@@ -257,18 +271,5 @@ fn scan_live_parallel(path: str, config: Config, move sink: std.sync.Sink<TuiMsg
         })
     }
     merge_discovered(move state, move parts)
-}
-
-fn size_live(move state: ScanState, config: Config, move sink: std.sync.Sink<TuiMsg>) -> ScanState needs { std.sys.Fs, std.tasks.Tasks } {
-    defer { std.sync.Sink.release(move sink) }
-    if config.discovery_only || state.matches.is_empty() || std.tasks.scope_cancelled() { return state }
-    if config.threads == 0 {
-        let measured = std.tasks.par_map_dynamic(state.matches.view_of(), 1u64, |item| measure_and_publish(item, sink.share(), config.one_file_system, config.root_device))
-        state = merge_measured(move state, move measured)
-    } else {
-        let measured = std.tasks.for_n_bounded(state.matches.len(), config.threads, |index| measure_and_publish(state.matches[index].clone(), sink.share(), config.one_file_system, config.root_device))
-        state = merge_measured(move state, move measured)
-    }
-    state
 }
 
