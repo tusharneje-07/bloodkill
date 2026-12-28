@@ -125,6 +125,7 @@ The implementation uses Blood's verified std.sys.Fs.list and
 std.sys.Fs.lstat APIs. Low-level getdents64/statx bindings and a native TUI
 are not assumed until their Blood FFI and terminal APIs are validated.
 See BENCHMARKS.md for the measurement policy.
+See RESEARCH.md for the source-backed reference review and design decisions.
 
 ## License
 
