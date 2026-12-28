@@ -100,6 +100,7 @@ starts its background scan after opening, streams each match from its parallel
 traversal workers, starts that match's size walk immediately, and applies the
 size update while other workers continue discovery. The bounded traversal pool
 keeps concurrent discovery and size work within the configured worker count.
+The header shows elapsed scan time and freezes it when traversal and sizing end.
 Relative exclude paths are resolved from the current working directory.
 The deletion confirmation lists selected paths and uses up/down to scroll them.
 `--one-file-system` skips directory subtrees on a different device than the

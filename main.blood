@@ -77,10 +77,15 @@ test "TUI aggregates additive progress from parallel scan workers" {
 
 test "TUI marks scanning complete when its worker reports Finished" {
     let app = TuiState { matches: Vec.new<Match>(), selected: Set.new<str>(), cursor: 0, confirm: false, confirm_offset: 0, confirmed: false, dry_run: false, frame: 0, directories_scanned: 0, errors: 0, scan_finished: false, sort: "size", filter: "", searching: false, sort_dirty: false, one_file_system: false, root_device: 0 }
-    let _ = tui_on(mut app, TuiMsg.Finished(7, 1))
+    let _ = tui_on(mut app, TuiMsg.Elapsed(900))
+    assert app.elapsed_ms == 900
+    let _ = tui_on(mut app, TuiMsg.Finished(7, 1, 1342))
     assert app.scan_finished
     assert app.directories_scanned == 7
     assert app.errors == 1
+    assert app.elapsed_ms == 1342
+    let _ = tui_on(mut app, TuiMsg.Elapsed(6000))
+    assert app.elapsed_ms == 1342
 }
 
 test "delete confirmation exposes selected paths as scrollable pages" {
@@ -150,6 +155,7 @@ test "human size formatting" {
     assert human_size(512) == "512 B"
     assert human_size(2048) == "2 KB"
     assert human_size(2 * 1024 * 1024) == "2 MB"
+    assert elapsed_text(1342) == "1.3s"
 }
 
 test "scanner streams discoverable directory sizes without following children out of scope" {

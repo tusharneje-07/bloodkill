@@ -42,6 +42,10 @@ fn human_size(size: u64) -> str {
     "${size / (1024 * 1024 * 1024)} GB"
 }
 
+fn elapsed_text(milliseconds: u64) -> str {
+    "${milliseconds / 1000}.${milliseconds % 1000 / 100}s"
+}
+
 fn output(state: ScanState, config: Config) needs { std.sys.Stdio } fails { std.sys.IoError } {
     if config.json {
         let matches = Vec.new<JsonMatch>()
@@ -183,6 +187,7 @@ fn tui_draw(mut app: TuiState, mut view: tui.View<TuiMsg>) {
         batatui.span(" $pulse  BLOODKILL ", batatui.Style { fg: blood_coral(), add: batatui.BOLD }),
         batatui.span("/  DEPENDENCY CLEANUP", batatui.Style { fg: blood_muted() }),
         batatui.span(if app.scan_finished { "     SCAN COMPLETE" } else { "     SCANNING …" }, batatui.Style { fg: blood_peach(), add: batatui.BOLD }),
+        batatui.span("  ·  ${elapsed_text(app.elapsed_ms)}", batatui.Style { fg: blood_muted() }),
     ]).render(header_area, mut frame.buffer)
 
     let cards = batatui.Layout {
@@ -381,7 +386,8 @@ fn tui_on(mut app: TuiState, move msg: TuiMsg) -> tui.Action {
             app.sort_dirty = true
             tui.Action.None
         },
-        TuiMsg.Finished(dirs, errors) => { app.directories_scanned = dirs; app.errors = errors; app.scan_finished = true; tui.Action.Redraw },
+        TuiMsg.Finished(dirs, errors, elapsed_ms) => { app.directories_scanned = dirs; app.errors = errors; app.elapsed_ms = elapsed_ms; app.scan_finished = true; tui.Action.Redraw },
+        TuiMsg.Elapsed(elapsed_ms) => { if !app.scan_finished { app.elapsed_ms = elapsed_ms }; tui.Action.Redraw },
         TuiMsg.CleanupProgress(_, _, _, _) | TuiMsg.CleanupFinished(_) => tui.Action.None,
     }
 }
@@ -487,13 +493,26 @@ fn run_tui(config: Config, dry_run: bool) -> TuiState needs {
     let channel = std.sync.Channel.new<TuiMsg>(256u64)
     let sink = channel.sink()
     let app = scope {
+    let started_ns = std.sys.Clock.wall().ns
     let worker = fork {
         std.tasks.fiber_sleep(100_000_000u64)
         let state = scan_live_parallel(config.root, config, sink.share())
+        let elapsed_ms = ((std.sys.Clock.wall().ns - started_ns) / 1_000_000).to_u64()
         let finish_sink = sink.share()
-        let _ = std.sync.Sink.send(finish_sink, TuiMsg.Finished(state.directories, state.errors))
+        let _ = std.sync.Sink.send(finish_sink, TuiMsg.Finished(state.directories, state.errors, elapsed_ms))
         std.sync.Sink.release(move finish_sink)
         state
+    }
+    let timer = fork {
+        loop {
+            if std.tasks.scope_cancelled() { break }
+            std.tasks.fiber_sleep(1_000_000_000u64)
+            if std.tasks.scope_cancelled() { break }
+            let elapsed_ms = ((std.sys.Clock.wall().ns - started_ns) / 1_000_000).to_u64()
+            let tick_sink = sink.share()
+            let _ = std.sync.Sink.send(tick_sink, TuiMsg.Elapsed(elapsed_ms))
+            std.sync.Sink.release(move tick_sink)
+        }
     }
     let app = TuiState {
         matches: Vec.new<Match>(),
@@ -519,6 +538,7 @@ fn run_tui(config: Config, dry_run: bool) -> TuiState needs {
     let wake = terminal.WakeChannel.open()
     let _ = tui.run(mut runtime, mut app, tui.RunConfig { title: "BloodKill", tick_ms: 160u64 }, wake, channel, tui_draw, tui_on, tui_event)
     terminal.WakeChannel.close(move wake)
+    std.tasks.Task.cancel(move timer)
     std.sync.Channel.release(move channel)
     if app.scan_finished { let _ = std.tasks.Task.join_ok(move worker) }
     else { std.tasks.Task.cancel(move worker) }

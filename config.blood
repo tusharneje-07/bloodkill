@@ -70,9 +70,10 @@ enum TuiMsg {
     Progress(u64, u64),
     Subtree(Vec<Match>, u64, u64),
     SizedBatch(Vec<Match>, u64),
-    Finished(u64, u64),
+    Finished(u64, u64, u64),
     CleanupProgress(u64, u64, str, DeleteReport),
     CleanupFinished(DeleteReport),
+    Elapsed(u64),
 }
 
 struct TuiState {
@@ -93,6 +94,7 @@ struct TuiState {
     sort_dirty: bool
     one_file_system: bool
     root_device: u64
+    elapsed_ms: u64 = 0
 }
 
 struct CleanupState {

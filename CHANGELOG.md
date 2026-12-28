@@ -11,3 +11,4 @@
 - Streamed dependency size updates while traversal continues.
 - Added an interactive cleanup progress and completion screen after confirmation.
 - Added a PTY integration check for confirmed cleanup and terminal restoration.
+- Added a live elapsed-time indicator to the scan header.

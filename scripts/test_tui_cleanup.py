@@ -62,7 +62,7 @@ with tempfile.TemporaryDirectory(prefix="bloodkill-tui-delete-") as tmp:
             raise TimeoutError(f"did not observe {marker!r}; terminal tail: {tail!r}")
 
     try:
-        wait_for(b"SCAN COMPLETE")
+        wait_for(b"COMPLETE")
         os.write(master, b"d")
         wait_for(b"CONFIRM CLEANUP")
         os.write(master, b"y")

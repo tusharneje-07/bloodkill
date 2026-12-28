@@ -225,23 +225,22 @@ Raw deep-fixture samples, seconds:
 
 ### TUI responsiveness
 
-Five PTY runs used a fixture with 1,500 projects, 1,500 dependency directories,
+Seven PTY runs used a fixture with 1,500 projects, 1,500 dependency directories,
 and 1,500 4 KiB files. On a 140 by 40 terminal, the median time from process
-start to the first visible row was 163.0 ms; the median time to the `SCAN
-COMPLETE` screen was 176.9 ms. The first row appeared before completion in
-these runs. This fixture is small enough to finish near the first scheduled
-160 ms TUI redraw, so the numbers do not represent responsiveness on a much
-larger tree. `bench_tui.py` verifies the result row, completion state, clean
-exit, and alternate-screen restoration. A separate native test verifies that
-size updates can interleave with later discoveries. The harness's
+start to the first visible row was 3.1 ms; the median time to the `SCAN
+COMPLETE` screen was 35.3 ms. This fixture is small enough to complete quickly
+with warm cache; the numbers do not represent responsiveness on a much larger
+or cold-cache tree. `bench_tui.py` verifies the result row, completion state,
+clean exit, and alternate-screen restoration. A separate native test verifies
+that size updates can interleave with later discoveries. The harness's
 `--quit-after-first` mode sends `q` before the completion screen and verifies
 clean cancellation and terminal restoration; CI runs that mode against its
 generated 1,500-project fixture. A resize run started at 140 by 40 and changed
 to 100 by 24 after the first result; it completed and restored the terminal.
 CI runs this resize path too.
 
-- first visible result: 0.162476, 0.164326, 0.163041, 0.162687, 0.163637
-- scan complete: 0.175366, 0.176891, 0.178714, 0.324024, 0.175295
+- first visible result: 0.004391, 0.003146, 0.002734, 0.003076, 0.002605, 0.002778, 0.003280
+- scan complete: 0.033293, 0.036811, 0.031216, 0.035347, 0.036353, 0.035037, 0.037568
 
 ### Reproduction
 

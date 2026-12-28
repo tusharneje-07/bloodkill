@@ -97,6 +97,8 @@ for _ in range(args.runs):
             raise RuntimeError("TUI did not restore the alternate screen")
         if first_result is None:
             raise RuntimeError("no visible project node_modules row was observed")
+        if not re.search(rb"\d+\.\ds", data):
+            raise RuntimeError("TUI did not render elapsed scan time")
         first_samples.append(first_result)
         if completed is not None:
             complete_samples.append(completed)
