@@ -779,6 +779,16 @@ main() {
   esac
 }
 
+# When invoked from a Blood application checkout, install its pinned compiler
+# by default. A caller-provided BLOOD_VERSION or --version remains an override.
+if [ -z "${BLOOD_VERSION:-}" ]; then
+  installer_root=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+  if [ -f "$installer_root/package.blood" ] && [ -f "$installer_root/main.blood" ] && [ -f "$installer_root/workspace.blood" ]; then
+    pinned_toolchain=$(sed -n 's/.*toolchain:[[:space:]]*"\([^"]*\)".*/\1/p' "$installer_root/workspace.blood")
+    if [ -n "$pinned_toolchain" ]; then BLOOD_VERSION=$pinned_toolchain; fi
+  fi
+fi
+
 main "$@"
 
 # When run from the BloodKill checkout, continue by building and installing the
