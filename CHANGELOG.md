@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Add selectable blood, dracula, nord, and classic TUI palettes with live
+  switching, a centered BloodKill wordmark, and selected-folder markers.
+- Keep scan progress, elapsed time, and total/selected apparent bytes visible
+  in the project strip after simplifying the dashboard.
+- Make the checkout installer default to the Blood version pinned by
+  `workspace.blood`, so CI and source installs do not select an incompatible
+  newer compiler first.
 - Track each match's deletion status in JSON and show removed, previewed, and
   failed counts on the cleanup screen.
 - Add a Linux integration check that mutates thousands of project directories

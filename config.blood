@@ -15,6 +15,7 @@ struct Config {
     sort: str
     discovery_only: bool
     threads: u64
+    theme: str = "blood"
 }
 @derive(Copy, Show)
 enum SizeStatus { Pending, Complete, Partial, Omitted }
@@ -99,6 +100,7 @@ struct TuiState {
     one_file_system: bool
     root_device: u64
     elapsed_ms: u64 = 0
+    theme: str = "blood"
 }
 
 struct CleanupState {
@@ -110,6 +112,7 @@ struct CleanupState {
     finished: bool
     dry_run: bool
     frame: u64
+    theme: str = "blood"
 }
 
 fn defaults() -> Config {
@@ -117,7 +120,7 @@ fn defaults() -> Config {
     names.push("node_modules")
     names.push("venv")
     names.push(".venv")
-    Config { root: ".", names, json: false, full: false, one_file_system: false, root_device: 0, no_tui: false, dry_run: false, clear_cache: false, excludes: Vec.new<str>(), sort: "size", discovery_only: false, threads: 0 }
+    Config { root: ".", names, json: false, full: false, one_file_system: false, root_device: 0, no_tui: false, dry_run: false, clear_cache: false, excludes: Vec.new<str>(), sort: "size", discovery_only: false, threads: 0, theme: "blood" }
 }
 
 fn invalid_arg(message: str) needs { std.sys.Stdio, std.sys.Process } {
@@ -126,7 +129,7 @@ fn invalid_arg(message: str) needs { std.sys.Stdio, std.sys.Process } {
 }
 
 fn usage() -> str {
-    "BloodKill - dependency directory scanner\n\nUsage: bloodkill [options]\n\n  --path PATH       scan PATH (default: .)\n  --full            scan from / (skips /proc, /sys and /dev)\n  --one-file-system do not cross mount/device boundaries\n  --type A,B        replace default names\n  --include A,B     add directory names\n  --exclude PATH    skip a directory subtree (repeatable)\n  --threads N       bound CLI subtree discovery and size workers\n  --sort KEY        size, path, or type\n  --discovery-only  skip directory size calculation\n  --json            emit machine-readable JSON\n  --no-tui          use non-interactive output\n  --dry-run         confirm deletion without modifying the filesystem\n  --clear-cache     clear local cache and exit\n  --version         print version\n  --help            show this help\n"
+    "BloodKill - dependency directory scanner\n\nUsage: bloodkill [options]\n\n  --path PATH       scan PATH (default: .)\n  --full            scan from / (skips /proc, /sys and /dev)\n  --one-file-system do not cross mount/device boundaries\n  --type A,B        replace default names\n  --include A,B     add directory names\n  --exclude PATH    skip a directory subtree (repeatable)\n  --threads N       bound CLI subtree discovery and size workers\n  --sort KEY        size, path, or type\n  --theme NAME      blood, dracula, nord, or classic\n  --discovery-only  skip directory size calculation\n  --json            emit machine-readable JSON\n  --no-tui          use non-interactive output\n  --dry-run         confirm deletion without modifying the filesystem\n  --clear-cache     clear local cache and exit\n  --version         print version\n  --help            show this help\n"
 }
 
 fn split_names(value: str) -> Vec<str> {
@@ -185,6 +188,14 @@ fn parse_args(move args: Vec<str>) -> Config needs { std.sys.Stdio, std.sys.Proc
             if i >= args.len() { invalid_arg("--sort requires size, path, or type") }
             config.sort = args[i].clone()
             if config.sort != "size" && config.sort != "path" && config.sort != "type" { invalid_arg("--sort must be size, path, or type") }
+        }
+        else if arg == "--theme" {
+            i += 1
+            if i >= args.len() { invalid_arg("--theme requires blood, dracula, nord, or classic") }
+            config.theme = args[i].clone()
+            if config.theme != "blood" && config.theme != "dracula" && config.theme != "nord" && config.theme != "classic" {
+                invalid_arg("--theme must be blood, dracula, nord, or classic")
+            }
         }
         else if arg == "--threads" {
             i += 1

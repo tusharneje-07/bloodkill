@@ -61,9 +61,11 @@ fn visible_indices(app: TuiState) -> Vec<u64> {
 
 fn human_size(size: u64) -> str {
     if size < 1024 { return "${size} B" }
-    if size < 1024 * 1024 { return "${size / 1024} KB" }
-    if size < 1024 * 1024 * 1024 { return "${size / (1024 * 1024)} MB" }
-    "${size / (1024 * 1024 * 1024)} GB"
+    let unit = if size < 1024 * 1024 { 1024u64 } else if size < 1024 * 1024 * 1024 { 1024u64 * 1024 } else { 1024u64 * 1024 * 1024 }
+    let suffix = if unit == 1024 { "KB" } else if unit == 1024 * 1024 { "MB" } else { "GB" }
+    let whole = size / unit
+    let tenth = (size % unit) * 10 / unit
+    if tenth == 0 { "${whole} ${suffix}" } else { "${whole}.${tenth} ${suffix}" }
 }
 
 fn elapsed_text(milliseconds: u64) -> str {
@@ -97,6 +99,50 @@ fn blood_coral() -> batatui.Color { blood_rgb(0xff6375) }
 fn blood_peach() -> batatui.Color { blood_rgb(0xffb49b) }
 fn blood_cream() -> batatui.Color { blood_rgb(0xffeee2) }
 fn blood_muted() -> batatui.Color { blood_rgb(0xc8919a) }
+
+fn theme_color(theme: str, role: str) -> batatui.Color {
+    let hex = if theme == "dracula" {
+        match role {
+            "ink" => 0x282a36, "wine" => 0x21222c, "garnet" => 0xbd93f9,
+            "coral" => 0xff79c6, "peach" => 0xf1fa8c, "cream" => 0xf8f8f2,
+            _ => 0x6272a4,
+        }
+    } else if theme == "nord" {
+        match role {
+            "ink" => 0x2e3440, "wine" => 0x3b4252, "garnet" => 0x5e81ac,
+            "coral" => 0x88c0d0, "peach" => 0xa3be8c, "cream" => 0xeceff4,
+            _ => 0x7b88a1,
+        }
+    } else if theme == "classic" {
+        match role {
+            "ink" => 0x111827, "wine" => 0x1f2937, "garnet" => 0x4f46e5,
+            "coral" => 0xa5b4fc, "peach" => 0xcbd5e1, "cream" => 0xf9fafb,
+            _ => 0x9ca3af,
+        }
+    } else {
+        match role {
+            "ink" => 0x14090e, "wine" => 0x290e19, "garnet" => 0x811331,
+            "coral" => 0xff6375, "peach" => 0xffb49b, "cream" => 0xffeee2,
+            _ => 0xc8919a,
+        }
+    }
+    blood_rgb(hex)
+}
+
+fn theme_ink(theme: str) -> batatui.Color { theme_color(theme, "ink") }
+fn theme_wine(theme: str) -> batatui.Color { theme_color(theme, "wine") }
+fn theme_garnet(theme: str) -> batatui.Color { theme_color(theme, "garnet") }
+fn theme_coral(theme: str) -> batatui.Color { theme_color(theme, "coral") }
+fn theme_peach(theme: str) -> batatui.Color { theme_color(theme, "peach") }
+fn theme_cream(theme: str) -> batatui.Color { theme_color(theme, "cream") }
+fn theme_muted(theme: str) -> batatui.Color { theme_color(theme, "muted") }
+
+fn next_theme(theme: str) -> str {
+    if theme == "blood" { "dracula" }
+    else if theme == "dracula" { "nord" }
+    else if theme == "nord" { "classic" }
+    else { "blood" }
+}
 
 fn to_tui_color(c: batatui.Color) -> tui.Color {
     match c {
@@ -172,113 +218,87 @@ fn tui_draw(mut app: TuiState, mut view: tui.View<TuiMsg>) {
     let height = view.height().to_u64()
     let area = batatui.rect(0, 0, width, height)
     let frame = batatui.Frame { buffer: batatui.Buffer.new(area), count: app.frame }
-    frame.buffer.paint(area, batatui.Style { fg: blood_cream(), bg: blood_ink() })
+    frame.buffer.paint(area, batatui.Style { fg: theme_cream(app.theme), bg: theme_ink(app.theme) })
 
-    let total: u64 = 0
+    let total_size: u64 = 0
     let selected_size: u64 = 0
-    let total_files: u64 = 0
-    let pending_sizes: u64 = 0
-    let partial_sizes: u64 = 0
-    let omitted_sizes: u64 = 0
     for item in app.matches {
-        total += item.size
-        total_files += item.files
-        match item.size_status {
-            .Pending => pending_sizes += 1,
-            .Partial => partial_sizes += 1,
-            .Omitted => omitted_sizes += 1,
-            .Complete => (),
-        }
+        total_size += item.size
         if app.selected.contains(item.path.clone()) { selected_size += item.size }
     }
 
+    let dashboard_height = if height >= 14 { 7u64 } else if height >= 10 { 4u64 } else { 1u64 }
     let bands = batatui.Layout {
-        constraints: [.Length(1), .Length(8), .Length(1), .Fill(1), .Length(1)],
+        constraints: [.Length(1), .Length(dashboard_height), .Length(1), .Fill(1), .Length(1)],
         direction: .Vertical,
         spacing: 0,
     }.split(area)
 
+    // Keep the top bar quiet: the app name on the left, scan state on the right.
     let header_area = bands[0]
-    frame.buffer.paint(header_area, batatui.Style { bg: blood_wine() })
-    let pulse = match app.frame % 4 { 0 => "◈", 1 => "◆", 2 => "◇", _ => "◆" }
-    batatui.rich([
-        batatui.span(" $pulse  BLOODKILL ", batatui.Style { fg: blood_coral(), add: batatui.BOLD }),
-        batatui.span("/  DEPENDENCY CLEANUP", batatui.Style { fg: blood_muted() }),
-        batatui.span(if app.scan_finished { "     SCAN COMPLETE" } else { "     SCANNING …" }, batatui.Style { fg: blood_peach(), add: batatui.BOLD }),
-        batatui.span("  ·  ${elapsed_text(app.elapsed_ms)}", batatui.Style { fg: blood_muted() }),
-    ]).render(header_area, mut frame.buffer)
+    frame.buffer.paint(header_area, batatui.Style { bg: theme_wine(app.theme) })
+    frame.buffer.write(header_area.row(0).offset(1, 0), "BLOODKILL", batatui.Style { fg: theme_coral(app.theme), add: batatui.BOLD })
+    let scan_status = if app.scan_finished { "SCAN COMPLETE" } else { "SCANNING..." }
+    let status_x = if width > scan_status.len() + 1 { width - scan_status.len() - 1 } else { 0 }
+    frame.buffer.write(header_area.row(0).offset(status_x.to_i64(), 0), scan_status, batatui.Style { fg: theme_peach(app.theme), add: batatui.BOLD })
 
-    let cards = batatui.Layout {
-        constraints: [.Percentage(27), .Percentage(43), .Percentage(30)],
+    // Put the type summary where the reclaimable card used to be, with the logo centered beside it.
+    let dashboard = batatui.Layout {
+        constraints: [.Percentage(40), .Fill(1)],
         direction: .Horizontal,
         spacing: 1,
     }.split(bands[1])
-
-    let total_block = batatui.Block {
-        title: " RECLAIMABLE ", kind: .Rounded,
-        style: batatui.Style { fg: blood_cream(), bg: blood_wine() },
-        border_style: batatui.Style { fg: blood_coral() },
-    }
-    total_block.render(cards[0], mut frame.buffer)
-    let total_inner = total_block.inner(cards[0])
-    frame.buffer.write(total_inner.row(0), "${human_size(total)}", batatui.Style { fg: blood_cream(), add: batatui.BOLD })
-    frame.buffer.write(total_inner.row(1), "${app.matches.len()} directories · ${total_files} files", batatui.Style { fg: blood_muted() })
-    frame.buffer.write(total_inner.row(2), "${app.directories_scanned} dirs visited", batatui.Style { fg: blood_muted() })
-    if pending_sizes > 0 { frame.buffer.write(total_inner.row(3), "${pending_sizes} sizes in progress", batatui.Style { fg: blood_coral() }) }
-    else if omitted_sizes > 0 { frame.buffer.write(total_inner.row(3), "${omitted_sizes} sizes not measured", batatui.Style { fg: blood_peach() }) }
-    else if partial_sizes > 0 { frame.buffer.write(total_inner.row(3), "${partial_sizes} partial size totals", batatui.Style { fg: blood_peach() }) }
-    else if app.errors > 0 { frame.buffer.write(total_inner.row(3), "${app.errors} unreadable paths", batatui.Style { fg: blood_peach() }) }
-    else { frame.buffer.write(total_inner.row(3), "No scan errors", batatui.Style { fg: blood_peach() }) }
-
     let type_block = batatui.Block {
         title: " LARGEST TYPES ", kind: .Rounded,
-        style: batatui.Style { fg: blood_cream(), bg: blood_wine() },
-        border_style: batatui.Style { fg: blood_garnet() },
+        style: batatui.Style { fg: theme_cream(app.theme), bg: theme_wine(app.theme) },
+        border_style: batatui.Style { fg: theme_garnet(app.theme) },
     }
-    type_block.render(cards[1], mut frame.buffer)
-    let type_inner = type_block.inner(cards[1])
+    type_block.render(dashboard[0], mut frame.buffer)
+    let type_inner = type_block.inner(dashboard[0])
     let sizes = type_sizes(app.matches.view_of())
     let bars = Vec.new<batatui.Bar>()
     for i in 0..std.num.min(3, sizes.len()) {
         let item = sizes[i]
-        let color = if i == 0 { blood_coral() } else if i == 1 { blood_peach() } else { blood_muted() }
+        let color = if i == 0 { theme_coral(app.theme) } else if i == 1 { theme_peach(app.theme) } else { theme_muted(app.theme) }
         bars.push(batatui.Bar { label: item.0.clone(), value: item.1, display: .Some(human_size(item.1)), style: batatui.Style { fg: color } })
     }
     let type_bars = batatui.BarGroup { bars }
     batatui.BarChart {
         groups: [type_bars], direction: .Horizontal, bar_width: 1, bar_gap: 1,
-        bar_style: batatui.Style { fg: blood_garnet() }, label_style: batatui.Style { fg: blood_cream() },
+        bar_style: batatui.Style { fg: theme_garnet(app.theme) }, label_style: batatui.Style { fg: theme_cream(app.theme) },
     }.render(type_inner, mut frame.buffer)
-    if sizes.len() > 3 { frame.buffer.write(type_inner.row(type_inner.h - 1), "+${sizes.len() - 3} other types", batatui.Style { fg: blood_muted() }) }
+    if sizes.len() > 3 && type_inner.h > 0 { frame.buffer.write(type_inner.row(type_inner.h - 1), "+${sizes.len() - 3} other types", batatui.Style { fg: theme_muted(app.theme) }) }
 
-    let selected_block = batatui.Block {
-        title: " SELECTED SPACE ", kind: .Rounded,
-        style: batatui.Style { fg: blood_cream(), bg: blood_wine() },
-        border_style: batatui.Style { fg: blood_peach() },
+    let logo_area = dashboard[1]
+    if logo_area.h > 0 {
+        let logo = "// BLOODKILL //"
+        let logo_x = if logo_area.w > logo.len() { (logo_area.w - logo.len()) / 2 } else { 0 }
+        let logo_y = if logo_area.h > 2 { (logo_area.h - 2) / 2 } else { 0 }
+        frame.buffer.write(logo_area.row(logo_y).offset(logo_x.to_i64(), 0), logo, batatui.Style { fg: theme_coral(app.theme), add: batatui.BOLD })
+        if logo_area.h > logo_y + 1 {
+            let tagline = "DEPENDENCY CLEANUP"
+            let tagline_x = if logo_area.w > tagline.len() { (logo_area.w - tagline.len()) / 2 } else { 0 }
+            frame.buffer.write(logo_area.row(logo_y + 1).offset(tagline_x.to_i64(), 0), tagline, batatui.Style { fg: theme_muted(app.theme) })
+        }
     }
-    selected_block.render(cards[2], mut frame.buffer)
-    let selected_inner = selected_block.inner(cards[2])
-    let ratio = if total == 0 { 0.0 } else { selected_size.to_f64() / total.to_f64() }
-    let gauge_label = "${human_size(selected_size)} selected"
-    batatui.Gauge {
-        ratio,
-        unicode: true,
-        label: .Some(batatui.plain(gauge_label)),
-        gauge_style: batatui.Style { fg: blood_cream(), bg: blood_garnet() },
-    }.render(selected_inner.row(0), mut frame.buffer)
-    frame.buffer.write(selected_inner.row(1), "${app.selected.len()} selected · ${human_size(selected_size)}", batatui.Style { fg: blood_peach() })
-    frame.buffer.write(selected_inner.row(2), "${human_size(total)} available · ${app.matches.len()} directories", batatui.Style { fg: blood_muted() })
-    frame.buffer.write(selected_inner.row(3), "${(ratio * 100.0).to_u64()}% of reclaimable space", batatui.Style { fg: blood_peach() })
 
-    frame.buffer.write(bands[2], "  PROJECTS", batatui.Style { fg: blood_coral(), bg: blood_garnet(), add: batatui.BOLD })
+    frame.buffer.write(bands[2], "  PROJECTS", batatui.Style { fg: theme_coral(app.theme), bg: theme_garnet(app.theme), add: batatui.BOLD })
+    let summary = if width >= 110 {
+        "${app.directories_scanned} scanned · ${app.matches.len()} found · total ${human_size(total_size)} · ${app.selected.len()} selected / ${human_size(selected_size)} · ${elapsed_text(app.elapsed_ms)}"
+    } else {
+        "${app.directories_scanned} dirs · ${app.matches.len()} found · ${human_size(total_size)} total · ${human_size(selected_size)} sel · ${elapsed_text(app.elapsed_ms)}"
+    }
+    let summary_x = if width > summary.len() + 14 { width - summary.len() - 1 } else { 12 }
+    frame.buffer.write(bands[2].row(0).offset(summary_x.to_i64(), 0), summary, batatui.Style { fg: theme_cream(app.theme) })
     let list_area = bands[3]
     let header = batatui.row(["DIRECTORY", "AGE", "SIZE"])
-    header.style = batatui.Style { fg: blood_ink(), bg: blood_peach(), add: batatui.BOLD }
+    header.style = batatui.Style { fg: theme_ink(app.theme), bg: theme_peach(app.theme), add: batatui.BOLD }
     let rows: Vec<batatui.Row> = []
     for ix in visible {
         let item = app.matches[ix]
-        let item_row = batatui.row([item.path.clone(), "${item.age_days}d", display_size(item)])
-        if app.selected.contains(item.path.clone()) { item_row.style = batatui.Style { fg: blood_cream(), bg: blood_garnet() } }
+        let marker = if app.selected.contains(item.path.clone()) { "● " } else { "  " }
+        let item_row = batatui.row(["${marker}${item.path}", "${item.age_days}d", display_size(item)])
+        if app.selected.contains(item.path.clone()) { item_row.style = batatui.Style { fg: theme_cream(app.theme), bg: theme_wine(app.theme), add: batatui.BOLD } }
         rows.push(move item_row)
     }
     if rows.is_empty() { rows.push(batatui.row(["No dependency directories found", "", ""])) }
@@ -287,24 +307,26 @@ fn tui_draw(mut app: TuiState, mut view: tui.View<TuiMsg>) {
         rows,
         widths: [.Fill(1), .Length(8), .Length(12)],
         header: .Some(move header),
-        style: batatui.Style { fg: blood_cream(), bg: blood_ink() },
-        row_highlight: batatui.Style { fg: blood_cream(), bg: focus_background(app.frame), add: batatui.BOLD },
-        symbol: batatui.span("› ", batatui.Style { fg: blood_coral(), add: batatui.BOLD }),
+        style: batatui.Style { fg: theme_cream(app.theme), bg: theme_ink(app.theme) },
+        row_highlight: batatui.Style { fg: theme_cream(app.theme), bg: theme_garnet(app.theme), add: batatui.BOLD },
+        symbol: batatui.span("› ", batatui.Style { fg: theme_coral(app.theme), add: batatui.BOLD }),
         column_spacing: 2,
     }.render(list_area, mut frame.buffer, mut selection)
 
     let footer = batatui.rich([
-        batatui.span(" ↑↓ ", batatui.Style { fg: blood_ink(), bg: blood_peach(), add: batatui.BOLD }),
-        batatui.span(" move   ", batatui.Style { fg: blood_muted() }),
-        batatui.span("SPACE", batatui.Style { fg: blood_ink(), bg: blood_garnet(), add: batatui.BOLD }),
-        batatui.span(" select   ", batatui.Style { fg: blood_muted() }),
-        batatui.span("D", batatui.Style { fg: blood_ink(), bg: blood_coral(), add: batatui.BOLD }),
-        batatui.span(" delete   ", batatui.Style { fg: blood_muted() }),
-        batatui.span("S", batatui.Style { fg: blood_ink(), bg: blood_garnet(), add: batatui.BOLD }),
-        batatui.span(" sort:${app.sort}   ", batatui.Style { fg: blood_muted() }),
-        batatui.span(if app.searching { "/${app.filter}_" } else if !app.filter.is_empty() { "FILTER:${app.filter}   " } else { "/ search   " }, batatui.Style { fg: blood_peach() }),
-        batatui.span("Q", batatui.Style { fg: blood_ink(), bg: blood_peach(), add: batatui.BOLD }),
-        batatui.span(" quit", batatui.Style { fg: blood_muted() }),
+        batatui.span(" ↑↓ ", batatui.Style { fg: theme_ink(app.theme), bg: theme_peach(app.theme), add: batatui.BOLD }),
+        batatui.span(" move   ", batatui.Style { fg: theme_muted(app.theme) }),
+        batatui.span("SPACE", batatui.Style { fg: theme_ink(app.theme), bg: theme_garnet(app.theme), add: batatui.BOLD }),
+        batatui.span(" select   ", batatui.Style { fg: theme_muted(app.theme) }),
+        batatui.span("D", batatui.Style { fg: theme_ink(app.theme), bg: theme_coral(app.theme), add: batatui.BOLD }),
+        batatui.span(" delete   ", batatui.Style { fg: theme_muted(app.theme) }),
+        batatui.span("S", batatui.Style { fg: theme_ink(app.theme), bg: theme_garnet(app.theme), add: batatui.BOLD }),
+        batatui.span(" sort   ", batatui.Style { fg: theme_muted(app.theme) }),
+        batatui.span("T", batatui.Style { fg: theme_ink(app.theme), bg: theme_garnet(app.theme), add: batatui.BOLD }),
+        batatui.span(" theme   ", batatui.Style { fg: theme_muted(app.theme) }),
+        batatui.span(if app.searching { "/${app.filter}_" } else if !app.filter.is_empty() { "FILTER:${app.filter}   " } else { "/ search   " }, batatui.Style { fg: theme_peach(app.theme) }),
+        batatui.span("Q", batatui.Style { fg: theme_ink(app.theme), bg: theme_peach(app.theme), add: batatui.BOLD }),
+        batatui.span(" quit", batatui.Style { fg: theme_muted(app.theme) }),
     ])
     footer.render(bands[4], mut frame.buffer)
 
@@ -316,24 +338,24 @@ fn tui_draw(mut app: TuiState, mut view: tui.View<TuiMsg>) {
         let box = batatui.Block {
             title: if app.dry_run { " DRY RUN · CONFIRM CLEANUP " } else { " CONFIRM CLEANUP " },
             kind: .Double,
-            style: batatui.Style { fg: blood_cream(), bg: blood_wine() },
-            border_style: batatui.Style { fg: blood_coral() },
+            style: batatui.Style { fg: theme_cream(app.theme), bg: theme_wine(app.theme) },
+            border_style: batatui.Style { fg: theme_coral(app.theme) },
         }
         box.render(dialog, mut frame.buffer)
         let inner = box.inner(dialog)
-        frame.buffer.write(inner.row(0), "${app.selected.len()} directories · ${human_size(selected_size)}", batatui.Style { fg: blood_peach(), add: batatui.BOLD })
+        frame.buffer.write(inner.row(0), "${app.selected.len()} directories · ${human_size(selected_size)}", batatui.Style { fg: theme_peach(app.theme), add: batatui.BOLD })
         let path_rows = if inner.h > 2 { inner.h - 2 } else { 1 }
         let max_offset = if app.selected.len() > path_rows { app.selected.len() - path_rows } else { 0 }
         if app.confirm_offset > max_offset { app.confirm_offset = max_offset }
         let paths = confirmation_paths(app, app.confirm_offset, path_rows)
         let shown: u64 = 0
         for path in paths {
-            frame.buffer.write(inner.row(1 + shown), path, batatui.Style { fg: blood_cream() })
+            frame.buffer.write(inner.row(1 + shown), path, batatui.Style { fg: theme_cream(app.theme) })
             shown += 1
         }
         let first = app.confirm_offset + 1
         let last = std.num.min(app.selected.len(), app.confirm_offset + path_rows)
-        frame.buffer.write(inner.row(inner.h - 1), "${first}-${last}/${app.selected.len()} · ↑↓ paths · Y confirm · N cancel", batatui.Style { fg: blood_peach() })
+        frame.buffer.write(inner.row(inner.h - 1), "${first}-${last}/${app.selected.len()} · ↑↓ paths · Y confirm · N cancel", batatui.Style { fg: theme_peach(app.theme) })
     }
 
     emit_batatui(mut view, frame)
@@ -345,29 +367,29 @@ fn cleanup_draw(mut app: CleanupState, mut view: tui.View<TuiMsg>) {
     let height = view.height().to_u64()
     let area = batatui.rect(0, 0, width, height)
     let frame = batatui.Frame { buffer: batatui.Buffer.new(area), count: app.frame }
-    frame.buffer.paint(area, batatui.Style { fg: blood_cream(), bg: blood_ink() })
+    frame.buffer.paint(area, batatui.Style { fg: theme_cream(app.theme), bg: theme_ink(app.theme) })
     let block = batatui.Block {
         title: if app.dry_run { " BLOODKILL · DRY RUN " } else { " BLOODKILL · CLEANUP " },
         kind: .Rounded,
-        style: batatui.Style { fg: blood_cream(), bg: blood_wine() },
-        border_style: batatui.Style { fg: blood_coral() },
+        style: batatui.Style { fg: theme_cream(app.theme), bg: theme_wine(app.theme) },
+        border_style: batatui.Style { fg: theme_coral(app.theme) },
     }
     block.render(area, mut frame.buffer)
     let inner = block.inner(area)
     let pulse = match app.frame % 4 { 0 => "◈", 1 => "◆", 2 => "◇", _ => "◆" }
     let status = if app.finished { "CLEANUP COMPLETE" } else if app.dry_run { "PREVIEWING SELECTED DIRECTORIES" } else { "REMOVING SELECTED DIRECTORIES" }
-    frame.buffer.write(inner.row(0), "$pulse  $status", batatui.Style { fg: blood_coral(), add: batatui.BOLD })
+    frame.buffer.write(inner.row(0), "$pulse  $status", batatui.Style { fg: theme_coral(app.theme), add: batatui.BOLD })
     let ratio = if app.total == 0 { 1.0 } else { app.completed.to_f64() / app.total.to_f64() }
     let label = "${app.completed}/${app.total} directories · ${human_size(app.report.apparent_bytes)}"
     batatui.Gauge {
         ratio,
         unicode: true,
         label: .Some(batatui.plain(label)),
-        gauge_style: batatui.Style { fg: blood_cream(), bg: blood_garnet() },
+        gauge_style: batatui.Style { fg: theme_cream(app.theme), bg: theme_garnet(app.theme) },
     }.render(inner.row(1), mut frame.buffer)
-    frame.buffer.write(inner.row(2), app.current_path, batatui.Style { fg: blood_peach() })
+    frame.buffer.write(inner.row(2), app.current_path, batatui.Style { fg: theme_peach(app.theme) })
     let count_label = if app.dry_run { "would remove ${app.report.would_delete}" } else { "removed ${app.report.deleted}" }
-    frame.buffer.write(inner.row(3), "$count_label · ${app.report.errors} skipped", batatui.Style { fg: blood_muted() })
+    frame.buffer.write(inner.row(3), "$count_label · ${app.report.errors} skipped", batatui.Style { fg: theme_muted(app.theme) })
     let deleted: u64 = 0
     let would_delete: u64 = 0
     let failed: u64 = 0
@@ -379,18 +401,10 @@ fn cleanup_draw(mut app: CleanupState, mut view: tui.View<TuiMsg>) {
             .NotAttempted => (),
         }
     }
-    if inner.h > 5 { frame.buffer.write(inner.row(4), "✓ $deleted removed · ◇ $would_delete previewed · ! $failed failed", batatui.Style { fg: blood_peach() }) }
+    if inner.h > 5 { frame.buffer.write(inner.row(4), "✓ $deleted removed · ◇ $would_delete previewed · ! $failed failed", batatui.Style { fg: theme_peach(app.theme) }) }
     let footer = if app.finished { " q  close  ·  estimates use apparent file bytes " } else { "  cleanup runs in the background · please wait  " }
-    frame.buffer.write(inner.row(inner.h - 1), footer, batatui.Style { fg: blood_ink(), bg: blood_peach(), add: batatui.BOLD })
+    frame.buffer.write(inner.row(inner.h - 1), footer, batatui.Style { fg: theme_ink(app.theme), bg: theme_peach(app.theme), add: batatui.BOLD })
     emit_batatui(mut view, frame)
-}
-
-fn focus_background(frame: u64) -> batatui.Color {
-    match frame % 6 {
-        0 | 5 => blood_garnet(),
-        1 | 4 => blood_rgb(0x9d1b3f),
-        _ => blood_rgb(0xb7244a),
-    }
 }
 
 fn tui_on(mut app: TuiState, move msg: TuiMsg) -> tui.Action {
@@ -487,6 +501,10 @@ fn tui_event(mut app: TuiState, ev: terminal.Event, _input: [u8]) -> tui.Action 
             return tui.Action.None
         }
         if code == '/' { app.searching = true; app.filter = ""; app.cursor = 0; return tui.Action.Redraw }
+        if code == 't' || code == 'T' {
+            app.theme = next_theme(app.theme)
+            return tui.Action.Redraw
+        }
         if code == terminal.KEY_UP || code == 'k' {
             if app.cursor > 0 { app.cursor -= 1; return tui.Action.Redraw }
         }
@@ -573,6 +591,7 @@ fn run_tui(config: Config, dry_run: bool) -> TuiState needs {
         sort_dirty: false,
         one_file_system: config.one_file_system,
         root_device: config.root_device,
+        theme: config.theme.clone(),
     }
     let caps = terminal.caps_from_env()
     let runtime = tui.Runtime.new<TuiMsg>(80u16, 24u16, ui.tokens.Theme.Dark, caps, tui.RunConfig { title: "BloodKill", tick_ms: 160u64 })
@@ -619,6 +638,7 @@ fn run_cleanup_tui(app: TuiState, dry_run: bool) -> DeleteReport needs {
             finished: false,
             dry_run,
             frame: 0,
+            theme: app.theme.clone(),
         }
         let caps = terminal.caps_from_env()
         let runtime = tui.Runtime.new<TuiMsg>(80u16, 24u16, ui.tokens.Theme.Dark, caps, tui.RunConfig { title: "BloodKill cleanup", tick_ms: 160u64 })

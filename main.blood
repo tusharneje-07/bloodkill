@@ -181,8 +181,17 @@ test "cleanup TUI tracks each selected directory and keeps its final report" {
 test "human size formatting" {
     assert human_size(512) == "512 B"
     assert human_size(2048) == "2 KB"
+    assert human_size(1536) == "1.5 KB"
     assert human_size(2 * 1024 * 1024) == "2 MB"
+    assert human_size(3 * 1024 * 1024 / 2) == "1.5 MB"
     assert elapsed_text(1342) == "1.3s"
+}
+
+test "TUI theme cycle wraps through every built-in palette" {
+    assert next_theme("blood") == "dracula"
+    assert next_theme("dracula") == "nord"
+    assert next_theme("nord") == "classic"
+    assert next_theme("classic") == "blood"
 }
 
 test "scanner streams discoverable directory sizes without following children out of scope" {
