@@ -99,6 +99,8 @@ struct TuiState {
     sort_dirty: bool
     one_file_system: bool
     root_device: u64
+    age_header: batatui.Rect = batatui.Rect {}
+    size_header: batatui.Rect = batatui.Rect {}
     elapsed_ms: u64 = 0
     theme: str = "blood"
 }

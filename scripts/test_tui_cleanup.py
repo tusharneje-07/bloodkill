@@ -65,8 +65,22 @@ with tempfile.TemporaryDirectory(prefix="bloodkill-tui-delete-") as tmp:
         wait_for(b"COMPLETE")
         os.write(master, b"d")
         wait_for(b"CONFIRM CLEANUP")
+        os.write(master, b"\x1b")
+        time.sleep(0.2)
+        if process.poll() is not None:
+            raise RuntimeError("Esc on confirmation exited the application")
+        data.clear()
+        os.write(master, b"d")
+        wait_for(b"CONFIRM CLEANUP")
         os.write(master, b"y")
         wait_for(b"CLEANUP COMPLETE")
+        wait_for(b"CLEANUP REPORT")
+        data.clear()
+        os.write(master, b"\x1b")
+        wait_for(b"SCAN COMPLETE")
+        if process.poll() is not None:
+            raise RuntimeError("Esc on report exited instead of returning to the main screen")
+        wait_for(b"PROJECTS")
         os.write(master, b"q")
         process.wait(timeout=5)
         while select.select([master], [], [], 0)[0]:

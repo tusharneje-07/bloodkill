@@ -12,13 +12,14 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("path", help="directory tree to scan")
 parser.add_argument("--bin", default="./bloodkill", help="BloodKill executable")
 parser.add_argument("--fd", default="fd", help="fd executable")
+parser.add_argument("--no-fd", action="store_true", help="omit fd when its nested-target scope differs")
 parser.add_argument("--npkill", help="npkill executable; leave unset to omit it")
 parser.add_argument("-n", "--runs", type=int, default=7)
 args = parser.parse_args()
 if args.runs < 1:
     parser.error("--runs must be positive")
-fd = shutil.which(args.fd)
-if fd is None:
+fd = None if args.no_fd else shutil.which(args.fd)
+if not args.no_fd and fd is None:
     parser.error(f"fd executable not found: {args.fd}")
 binary = str(Path(args.bin).resolve())
 root = str(Path(args.path).resolve())
@@ -27,9 +28,10 @@ if not Path(binary).is_file():
 
 commands = {
     "bloodkill": [binary, "--path", root, "--discovery-only", "--json"],
-    "fd": [fd, "--hidden", "--no-ignore", "--type", "d",
-           r"^(node_modules|venv|\.venv)$", root],
 }
+if fd:
+    commands["fd"] = [fd, "--hidden", "--no-ignore", "--type", "d",
+                      r"^(node_modules|venv|\.venv)$", root]
 if args.npkill:
     npkill = shutil.which(args.npkill)
     if npkill is None and Path(args.npkill).is_file():
@@ -51,41 +53,57 @@ def canonical(path):
     return str(candidate.resolve())
 
 
+def mismatch(name, reference, found, stage):
+    missing = sorted(reference - found)
+    extra = sorted(found - reference)
+    return (
+        f"{name} path mismatch during {stage}: missing={len(missing)}, extra={len(extra)}, "
+        f"missing_sample={missing[:5]}, extra_sample={extra[:5]}"
+    )
+
+
+def run_tool(name):
+    started = time.perf_counter()
+    result = subprocess.run(commands[name], check=True, text=True, capture_output=True)
+    elapsed = time.perf_counter() - started
+    if name == "bloodkill":
+        found = {canonical(item["path"]) for item in json.loads(result.stdout)["matches"]}
+    elif name == "fd":
+        found = {canonical(line) for line in result.stdout.splitlines() if line}
+    else:
+        found = {
+            canonical(json.loads(line)["result"]["path"])
+            for line in result.stdout.splitlines() if line
+        }
+    return found, elapsed
+
+
+reference = None
+for name in commands:
+    found, _ = run_tool(name)
+    if reference is None:
+        reference = found
+    elif found != reference:
+        raise RuntimeError(mismatch(name, reference, found, "warm-up"))
+
 for run_index in range(args.runs):
     names = list(commands)
-    if run_index % 2:
-        names.reverse()
+    shift = run_index % len(names)
+    names = names[shift:] + names[:shift]
     for name in names:
-        command = commands[name]
-        started = time.perf_counter()
-        result = subprocess.run(command, check=True, text=True, capture_output=True)
-        samples[name].append(time.perf_counter() - started)
-        if name == "bloodkill":
-            found = {canonical(item["path"]) for item in json.loads(result.stdout)["matches"]}
-        elif name == "fd":
-            found = {canonical(line) for line in result.stdout.splitlines() if line}
-        else:
-            found = {
-                canonical(json.loads(line)["result"]["path"])
-                for line in result.stdout.splitlines() if line
-            }
-        if path_sets[name] and path_sets[name][-1] != found:
-            raise RuntimeError(f"{name} returned inconsistent path sets across runs")
+        found, elapsed = run_tool(name)
+        if found != reference:
+            raise RuntimeError(mismatch(name, reference, found, f"run {run_index + 1}"))
+        samples[name].append(elapsed)
         path_sets[name].append(found)
 
-reference = path_sets["bloodkill"][-1]
-for name, runs in path_sets.items():
-    found = runs[-1]
-    if found != reference:
-        missing = sorted(reference - found)
-        extra = sorted(found - reference)
-        raise RuntimeError(f"{name} path mismatch: missing={missing}, extra={extra}")
 print(json.dumps({
     "root": root,
     "runs": args.runs,
     "operation": "directory discovery only; no size calculation",
     "matches": {name: len(values[-1]) for name, values in path_sets.items()},
     "equivalent_path_sets": True,
+    "cache_policy": "warm cache; one unmeasured correctness/warm-up run per tool",
     "seconds": samples,
     "median_seconds": {name: statistics.median(values)
                        for name, values in samples.items()},

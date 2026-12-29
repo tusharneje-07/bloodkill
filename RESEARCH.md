@@ -1,6 +1,6 @@
 # Research notes
 
-Reviewed on 2026-12-28. This note records the implementation details relevant
+Reviewed on 2026-12-29. This note records the implementation details relevant
 to BloodKill's traversal, sizing, UI, and benchmark design. It is not a claim
 that the tools perform equivalent work.
 
@@ -24,7 +24,10 @@ Sources: [Blood](https://blood-lang.org/), [Blood repository](https://github.com
 |---|---|---|
 | [fd](https://github.com/sharkdp/fd) | A general filesystem search tool. Hidden entries and ignore rules are excluded by default; its CLI exposes controls to include hidden and ignored paths. | Use `--hidden --no-ignore` and an exact directory-name regex for the discovery-only comparison. This matches BloodKill's target scope on the benchmark fixture. |
 | [jwalk](https://github.com/Byron/jwalk) | Its source describes a Rayon-backed parallel walk with read-directory specifications/results in depth-first order, while a caller-thread iterator streams entries in strict depth-first order. The repository is archived. | Its separation of traversal work from streamed consumption is a useful reference. Blood's task pool and live channel provide the current implementation; no Rust dependency is introduced. |
-| [npkill](https://github.com/voidcosmos/npkill) | Version 1.0.0's `ScanWalker` explores depth-first in 10 ms slices, yields to the event loop, and shares surplus local folders with idle workers. Results can be emitted as line-delimited JSON. Size work is separately queued and capped. | The comparison disables npkill stats and compares exact discovery path sets. Its size code reports `stats.blocks * 512` when available, while BloodKill reports apparent lengths, so size-inclusive timings are not presented as equivalent. |
+| [npkill](https://github.com/voidcosmos/npkill) | Version 1.0.0's `ScanWalker` explores depth-first in 10 ms slices, yields to the event loop, and shares surplus local folders with idle workers. Results can be emitted as JSON or line-delimited JSON. Size work is separately queued. | The discovery comparison disables stats and checks exact path sets. A separate cleanup-style scan measures its size mode, but its reported byte total differs from BloodKill's apparent regular-file bytes and is recorded without a size-equivalence claim. |
+| [BunKill](https://github.com/codingstark-dev/bunkill) | A Bun-based `node_modules` cleanup TUI with size calculation and a non-destructive `--dry-run` mode. | Its CLI does not expose JSON output; the benchmark checks its dry-run path list and result count. Its human-readable size output is rounded. |
+| [depsclean](https://github.com/panz3r/depsclean) | A Go cleanup TUI/CLI with profiles for dependency directories across several ecosystems and JSON/NDJSON scan output. | Its JSON scan can be compared against the same target path set. This checkout built release tag v1.0.2; its version command reports `dev`. |
+| [cleandev](https://github.com/Sanchitv3/cleandev) | A Node CLI that scans development artifacts, emits JSON, and adds age-based recommendations and monorepo protections. | The benchmark selects only `node_modules` and uses scan-only JSON output. The npm package is 1.0.4 although its CLI version command reports 1.0.0. |
 
 The current npkill source inspected locally was `lib/core/services/files/scan-walker.js`
 and `lib/core/services/files/files.worker.js` from npm package 1.0.0. The
@@ -35,10 +38,11 @@ project's overview article describes the original goal and user flow:
 
 | Project | Relevant behavior | Comparison limit |
 |---|---|---|
-| [dust](https://github.com/bootandy/dust) | A tree-oriented disk usage display with apparent-size mode (`-s`), filesystem limiting, and output-depth controls. Its source is split into walking, aggregation/filtering, and display code. | It summarizes directory usage rather than searching for a set of target names. A full tree size run performs different work from BloodKill's targeted size walks. |
-| [gdu](https://github.com/dundee/gdu) | A Go disk analyzer with parallel scanning, sequential mode for rotating disks, apparent-size and no-cross controls, plus JSON export. Its non-interactive mode can keep only top-level totals unless depth/top output is requested. | Its full-tree accounting and output model differ from BloodKill's target-only apparent-size accounting. |
-| [dua-cli](https://github.com/Byron/dua-cli) | Parallel by default, with aggregate and interactive modes, optional apparent-size reporting, and deletion. | Aggregate scans the supplied tree, not only dependency directories; its reported size metric must be aligned before comparing. |
-| [ncdu](https://dev.yorhel.nl/ncdu) | A text-mode disk analyzer. Ncdu 2.x supports optional parallel scans; its newer binary export is designed for multithreaded scans and large trees. | Like the other disk analyzers, it traverses and accounts for a different object set. No size-inclusive speed ranking is claimed. |
+| [dust](https://github.com/bootandy/dust) | A tree-oriented disk usage display with apparent-size mode (`-s`), filesystem limiting, and output-depth controls. Its source is split into walking, aggregation/filtering, and display code. | It summarizes the supplied tree rather than locating a target-name set. On this fixture its output included apparent directory metadata, so its byte total differed from regular-file apparent bytes. |
+| [gdu](https://github.com/dundee/gdu) | A Go disk analyzer with parallel scanning, sequential mode for rotating disks, apparent-size and no-cross controls, plus JSON export. Its non-interactive mode can keep only top-level totals unless depth/top output is requested. | On the dependency-only fixture its apparent-byte total matched the reference. A full-tree disk analyzer still has a different user-facing scope from a cleanup scanner. |
+| [dua-cli](https://github.com/Byron/dua-cli) | Parallel by default, with aggregate and interactive modes, optional apparent-size reporting, and deletion. | Its aggregate total included additional apparent directory metadata on the tested filesystem, so its bytes do not match the reference. |
+| [ncdu](https://dev.yorhel.nl/ncdu) | A text-mode disk analyzer. Ncdu 2.x supports optional parallel scans; its newer binary export is designed for multithreaded scans and large trees. | Its apparent-byte total matched on the dependency-only fixture; this is one host/workload sample, not a general speed ranking. |
+| [GNU du](https://www.gnu.org/software/coreutils/manual/html_node/du-invocation.html) | Standard recursive disk-usage command with apparent-size and byte-unit options. | It accounts for the whole supplied tree. The benchmark fixture contains only dependency targets, and byte totals are checked against regular-file apparent lengths. |
 
 ## TUI references
 

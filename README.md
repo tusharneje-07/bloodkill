@@ -21,13 +21,15 @@ The current implementation includes:
 - explicit deletion confirmation with dry-run mode;
 - revalidation of directory type and device/inode identity before removal;
 - automated scanner, TUI-state, and deletion-safety tests;
-- reproducible local discovery comparisons against fd and npkill.
+- reproducible comparisons with fd, npkill, BunKill, depsclean, cleandev,
+  GNU du, dust, gdu, dua-cli, and ncdu.
 
-The measurements in BENCHMARKS.md are limited to the workloads and tools
-available on the recorded host. The disk-usage comparison checks apparent
-file-byte totals and identifies tools whose reported totals also include
-directory metadata. Cold-cache runs and HDD comparisons remain open benchmark
-work; BloodKill makes no general speed ranking claim.
+The measurements in BENCHMARKS.md separate exact-path discovery, cleanup-style
+scans, and general disk-usage traversal. They are limited to the workloads,
+tool versions, and host recorded there. The reports verify matching paths and
+identify tools whose byte totals include additional directory metadata.
+Cold-cache runs and HDD comparisons remain open benchmark work; BloodKill
+makes no general speed ranking claim.
 
 ## Build
 
@@ -103,6 +105,9 @@ confirm or cancel. Press `t` to cycle the blood, dracula, nord, and classic
 themes. --dry-run runs the same confirmation flow but
 does not modify the filesystem.
 
+Click the AGE or SIZE column header to sort by that column. Repeated clicks
+toggle ascending and descending order; the header arrow shows the direction.
+
 `--threads N` bounds active root-subtree discovery tasks and size workers in
 both modes. Omitting it uses Blood's work-stealing pool width. The TUI starts
 its background scan after opening, streams each match from its parallel
@@ -130,8 +135,10 @@ never follows symlinks during scanning, and checks the target's device/inode
 against the identity captured during discovery immediately before remove_tree.
 After confirmation, a cleanup screen shows each target as it is processed,
 including skipped targets and a running apparent-byte total. It stays open on
-the final report; press q, Enter, or Esc to close it. BloodKill also prints the
-deleted and skipped counts after terminal restoration. The apparent-byte
+the final report; press q, Enter, or Esc to close the popup and return to the
+main screen. The same path is rescanned to refresh results, retaining the
+theme and sort order. BloodKill also prints the deleted and skipped counts
+after terminal restoration. The apparent-byte
 estimate is measured immediately before cleanup; it is not allocated-block or
 guaranteed physical-reclaim accounting.
 

@@ -130,7 +130,7 @@ python3 scripts/bench_size_tools.py .tmp/bench-size-run \
   --bin .tmp/bloodkill-bench -n 5
 ```
 
-The harness uses installed `dust`, `gdu`, `dua`, and `ncdu` commands when
+The harness uses installed `dust`, `gdu`, `dua`, `ncdu`, and GNU `du` commands when
 available, and always includes BloodKill. It reports each tool version, wall
 samples, CPU time, peak RSS, and byte-total validation. Add external tool
 install directories to `PATH` before running it.
@@ -490,4 +490,172 @@ python3 scripts/bench.py .tmp/bench-million -n 3 \
   --bin .tmp/bloodkill --mode discovery
 python3 scripts/bench.py .tmp/bench-million -n 3 --bin .tmp/bloodkill
 python3 scripts/bench_tui.py .tmp/bench-million -n 1 --bin .tmp/bloodkill
+```
+
+### Release 0.1.3 cross-tool comparison (2026-12-29)
+
+This is the current release comparison. It supersedes the older release
+0.1.0 and 0.1.2 comparison rows above. The host was Linux x86_64, kernel
+7.3.11-300.fc45, on an NVMe SSD using NTFS3 at `/dev/nvme0n1p4`. The BloodKill
+release binary was built with Blood 0.0.24. These are warm-cache measurements
+from one host, not a general performance ranking.
+
+The tool set covers direct cleanup tools—[npkill](https://github.com/voidcosmos/npkill),
+[BunKill](https://github.com/codingstark-dev/bunkill),
+[depsclean](https://github.com/panz3r/depsclean), and
+[cleandev](https://github.com/Sanchitv3/cleandev)—along with [fd](https://github.com/sharkdp/fd)
+for discovery and [GNU du](https://www.gnu.org/software/coreutils/manual/html_node/du-invocation.html),
+[dust](https://github.com/bootandy/dust), [gdu](https://github.com/dundee/gdu),
+[dua-cli](https://github.com/Byron/dua-cli), and [ncdu](https://dev.yorhel.nl/ncdu)
+for disk usage. Tested versions were BloodKill 0.1.3, fd 10.5.2, npkill
+1.0.0, BunKill 1.0.4, cleandev npm package 1.0.4, depsclean release tag
+v1.0.2, dust 1.2.8, gdu's development build, dua-cli 3.2.0, ncdu 2.11.1, and
+GNU coreutils du 9.11. Bun was 1.3.9. The cleandev CLI reports 1.0.0 from
+`--version` even though npm metadata for the installed package is 1.0.4;
+depsclean's version command reports `dev` for the v1.0.2 release build.
+
+All timed results below include process startup with output captured. Each
+tool got one unmeasured warm-up run before seven measured runs. Tool order
+rotated between runs. No benchmark command deleted or changed fixture
+contents. Discovery and cleanup harnesses checked paths on every run; the
+disk-usage harness checked reported byte totals on every run. Disk-usage wall
+times also include the GNU `time` wrapper.
+
+#### Directory discovery only
+
+The fixture had 22,017 directories, 512 regular files, and 64 `node_modules`
+targets. BloodKill used `--discovery-only`; npkill used `--no-stats`; fd used
+hidden/no-ignore directory matching. Each returned the same canonical set of
+64 paths.
+
+| Tool | Version | Median wall | Relative to BloodKill |
+|---|---:|---:|---:|
+| BloodKill | 0.1.3 | 14.34 ms | 1.00x |
+| fd | 10.5.2 | 16.74 ms | 1.17x |
+| npkill | 1.0.0 | 200.86 ms | 14.01x |
+
+Raw wall samples, milliseconds:
+
+- BloodKill: 14.01, 14.59, 14.82, 14.54, 14.21, 13.49, 14.34
+- fd: 18.48, 15.07, 15.89, 16.74, 19.08, 16.01, 18.05
+- npkill: 200.06, 200.86, 206.61, 200.49, 197.05, 202.69, 201.12
+
+The same exact-path check on the real local Projects tree returned 1,927
+paths from BloodKill and npkill. Seven warm-cache runs measured medians of
+123.63 ms and 347.38 ms, respectively (2.81x relative to BloodKill). Raw
+samples, milliseconds:
+
+- BloodKill: 120.44, 121.42, 120.36, 124.49, 123.63, 132.81, 123.94
+- npkill: 319.15, 332.48, 347.38, 336.76, 367.59, 377.04, 352.68
+
+The root path is omitted. `fd` was not included in this real-tree timing:
+its one-run check found 2,635 paths, including 708 nested `node_modules`
+directories inside other dependency directories, while BloodKill and npkill
+both returned 1,927. BloodKill stops candidate discovery at a matched target;
+the `fd` result therefore did not represent the same path set.
+
+#### Cleanup scan with size or metadata
+
+The fixture had 64 `node_modules` directories, 8,192 regular files, and
+33,554,432 apparent file bytes. The tools used their non-destructive output
+mode and each returned the same 64 canonical target paths. BloodKill and
+npkill calculated sizes; BunKill used `--dry-run`; cleandev used `scan --json`;
+depsclean used `scan --format json`. Npkill also omitted age calculation.
+
+| Tool | Version | Median wall | Relative to BloodKill | Reported bytes |
+|---|---:|---:|---:|---:|
+| BloodKill | 0.1.3 | 5.79 ms | 1.00x | 33,554,432 |
+| depsclean | v1.0.2 release tag | 17.19 ms | 2.97x | 33,554,432 |
+| BunKill | 1.0.4 | 56.75 ms | 9.79x | rounded human-readable output |
+| npkill | 1.0.0 | 174.06 ms | 30.04x | 39,845,888 |
+| cleandev | npm 1.0.4 | 214.23 ms | 36.97x | 33,554,432 |
+
+BunKill's dry-run output is human-readable rather than JSON, so the harness
+validates its listed paths and count but does not compare its rounded size
+text. Npkill's total differs from the regular-file apparent-byte reference,
+so its time is an end-to-end cleanup scan measurement, not a size-equivalent
+speed comparison. The same warning applies to any direct size ranking when
+tools report different totals.
+
+Raw wall samples, milliseconds:
+
+- BloodKill: 5.71, 5.56, 5.79, 6.03, 5.59, 6.40, 6.99
+- npkill: 171.37, 176.92, 176.24, 174.45, 168.94, 171.41, 174.06
+- BunKill: 57.53, 58.17, 55.44, 56.34, 58.93, 56.75, 54.00
+- cleandev: 214.37, 220.57, 210.00, 211.49, 210.39, 214.23, 222.61
+- depsclean: 17.09, 16.46, 17.85, 17.35, 14.90, 17.19, 19.85
+
+#### Apparent-size traversal
+
+The dependency-only fixture contained 1,665 directories, 64 target
+`node_modules` directories, 8,192 regular files, and exactly 33,554,432
+apparent file bytes. The benchmark used `--apparent-size`/equivalent options
+where available. Each tool scanned the same fixture. GNU `time` wrapped each
+process for CPU and peak-RSS data. Wall samples include that wrapper.
+
+| Tool | Version | Median wall | Median peak RSS | Reported bytes | Byte total matches? |
+|---|---:|---:|---:|---:|:---:|
+| BloodKill | 0.1.3 | 6.64 ms | 3,436 KiB | 33,554,432 | yes |
+| gdu | development build | 13.44 ms | 22,268 KiB | 33,554,432 | yes |
+| GNU du | coreutils 9.11 | 16.78 ms | 2,148 KiB | 33,554,432 | yes |
+| ncdu | 2.11.1 | 15.89 ms | 3,668 KiB | 33,554,432 | yes |
+| dua-cli | 3.2.0 | 12.86 ms | 4,492 KiB | 35,913,728 | no |
+| dust | 1.2.8 | 31.69 ms | 10,452 KiB | 35,926,016 | no |
+
+BloodKill, gdu, GNU du, and ncdu reported the fixture's regular-file
+apparent-byte total. Dust and dua-cli included additional apparent directory
+metadata on this filesystem, so their timings are included for reference but
+their byte totals are not treated as equivalent. GNU `time` reports CPU in
+hundredths of a second; those short-run CPU medians are coarse.
+
+Raw wall samples, milliseconds:
+
+- BloodKill: 8.65, 5.93, 6.83, 6.64, 6.28, 5.76, 6.90
+- dust: 31.54, 30.92, 31.96, 31.60, 31.98, 31.69, 32.72
+- gdu: 14.01, 14.27, 15.44, 13.44, 12.65, 13.35, 11.87
+- dua-cli: 14.48, 12.86, 14.01, 8.42, 12.10, 12.06, 16.79
+- ncdu: 16.09, 16.94, 15.34, 15.48, 15.89, 17.81, 14.25
+- GNU du: 13.21, 13.16, 21.23, 16.78, 21.30, 15.95, 19.95
+
+Reproduce the release comparison with a visible fixture directory. BunKill
+and depsclean skip hidden directories by default, so do not put this fixture
+under `.tmp`:
+
+```sh
+mkdir -p bench-market/discovery
+python3 - <<'PY'
+from pathlib import Path
+root = Path('bench-market/discovery')
+for i in range(64):
+    project = root / f'project-{i:03d}'
+    package = project / 'node_modules' / 'pkg'
+    package.mkdir(parents=True, exist_ok=True)
+    for j in range(8):
+        (package / f'file-{j:02d}.dat').write_bytes(bytes([i % 256]) * 4096)
+    frontier = [project / 'source']
+    for depth in range(4):
+        next_frontier = []
+        for parent in frontier:
+            for branch in range(4):
+                child = parent / f'd{depth}-b{branch}'
+                child.mkdir(parents=True, exist_ok=True)
+                next_frontier.append(child)
+        frontier = next_frontier
+PY
+python3 scripts/create_size_fixture.py bench-market/size \
+  --projects 64 --packages 8 --files-per-package 16 --file-size 4096
+blood build --release -o .tmp/bloodkill-bench
+NP_KILL="$(npm exec --yes --package=npkill@1.0.0 -- sh -c 'command -v npkill')"
+BUN_KILL="$(npm exec --yes --package=bunkill@1.0.4 -- sh -c 'command -v bunkill')"
+CLEAN_DEV="$(npm exec --yes --package=cleandev@1.0.4 -- sh -c 'command -v cleandev')"
+mkdir -p .tmp/bench-tools/bin
+GOBIN="$PWD/.tmp/bench-tools/bin" go install github.com/panz3r/depsclean/cmd/depsclean@v1.0.2
+python3 scripts/bench_discovery_compare.py bench-market/discovery -n 7 \
+  --bin .tmp/bloodkill-bench --npkill "$NP_KILL"
+python3 scripts/bench_discovery_compare.py /path/to/Projects -n 7 --no-fd \
+  --bin .tmp/bloodkill-bench --npkill "$NP_KILL"
+python3 scripts/bench_cleanup_compare.py bench-market/size -n 7 \
+  --bin .tmp/bloodkill-bench --npkill "$NP_KILL" --bunkill "$BUN_KILL" \
+  --cleandev "$CLEAN_DEV" --depsclean .tmp/bench-tools/bin/depsclean
+python3 scripts/bench_size_tools.py bench-market/size --bin .tmp/bloodkill-bench -n 7
 ```
