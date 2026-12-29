@@ -423,15 +423,20 @@ they are not a general performance ranking. The host has no HDD. A deliberate
 page-cache drop was unavailable to this unprivileged run, so these are
 warm-cache results only.
 
-Reproduce the release rerun after building the executable:
+Reproduce the release 0.1.2 rerun from its tag. This keeps the measured
+application version fixed when running these commands from a newer checkout:
 
 ```sh
-BLOOD_TOOLCHAIN=0.0.24 blood build --release -o .tmp/bloodkill-bench-current
+git worktree add --detach .tmp/bloodkill-v0.1.2 v0.1.2
+(cd .tmp/bloodkill-v0.1.2 && mkdir -p .tmp && \
+  BLOOD_TOOLCHAIN=0.0.24 blood build --release -o .tmp/bloodkill-bench-current)
 NP_KILL="$(npm exec --yes --package=npkill@1.0.0 -- sh -c 'command -v npkill')"
 python3 scripts/bench_discovery_compare.py .tmp/bench-deep -n 7 \
-  --bin .tmp/bloodkill-bench-current --npkill "$NP_KILL"
+  --bin .tmp/bloodkill-v0.1.2/.tmp/bloodkill-bench-current --npkill "$NP_KILL"
 python3 scripts/bench_size_tools.py .tmp/bench-size-repro \
-  --bin .tmp/bloodkill-bench-current -n 5
+  --bin .tmp/bloodkill-v0.1.2/.tmp/bloodkill-bench-current -n 5
+rm .tmp/bloodkill-v0.1.2/.tmp/bloodkill-bench-current
+git worktree remove .tmp/bloodkill-v0.1.2
 ```
 
 Recreate the fixture and reproduce the two CLI measurements with:
