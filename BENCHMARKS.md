@@ -390,6 +390,50 @@ aggregate work across workers and can exceed elapsed wall time. A one-run PTY
 scan of the same fixture showed its first row at 163.7 ms and completion at
 1.127 s. This is a single responsiveness sample, not a median.
 
+### Release 0.1.2 rerun
+
+The merged release was rebuilt with Blood 0.0.24 and rechecked on 2026-12-29.
+The host was Linux x86_64, kernel 7.3.11-300.fc45, using an NTFS3 filesystem
+on an NVMe SSD. Seven warm-cache discovery runs on `.tmp/bench-deep` returned
+the same 64 canonical paths from BloodKill, `fd`, and npkill. Median
+process-to-exit times, including startup and output, were:
+
+| Tool | Version | Median wall | Relative to BloodKill |
+|---|---|---:|---:|
+| BloodKill | 0.1.2 | 14.59 ms | 1.00x |
+| fd | 10.5.2 | 18.69 ms | 1.28x |
+| npkill | 1.0.0 | 194.45 ms | 13.33x |
+
+Five warm-cache size runs on `.tmp/bench-size-repro` used the same 64
+dependency directories, 8,192 regular files, and 33,554,432 apparent file
+bytes described above. Medians and file-byte validation were:
+
+| Tool | Version | Median wall | Median peak RSS | Reported bytes | Matches regular-file bytes? |
+|---|---|---:|---:|---:|:---:|
+| BloodKill | 0.1.2 | 6.75 ms | 3,260 KiB | 33,554,432 | yes |
+| dust | 1.2.8 | 37.27 ms | 10,228 KiB | 35,926,016 | no |
+| gdu | development | 12.15 ms | 22,044 KiB | 33,554,432 | yes |
+| dua-cli | 3.2.0 | 12.87 ms | 4,456 KiB | 35,913,728 | no |
+| ncdu | 2.11.1 | 16.71 ms | 3,712 KiB | 33,554,432 | yes |
+
+The fixture has no symlinks or hard links. The differing dust and dua-cli
+totals are reported as measured and are not treated as equivalent apparent
+regular-file totals. These results describe only this fixture and this host;
+they are not a general performance ranking. The host has no HDD. A deliberate
+page-cache drop was unavailable to this unprivileged run, so these are
+warm-cache results only.
+
+Reproduce the release rerun after building the executable:
+
+```sh
+BLOOD_TOOLCHAIN=0.0.24 blood build --release -o .tmp/bloodkill-bench-current
+NP_KILL="$(npm exec --yes --package=npkill@1.0.0 -- sh -c 'command -v npkill')"
+python3 scripts/bench_discovery_compare.py .tmp/bench-deep -n 7 \
+  --bin .tmp/bloodkill-bench-current --npkill "$NP_KILL"
+python3 scripts/bench_size_tools.py .tmp/bench-size-repro \
+  --bin .tmp/bloodkill-bench-current -n 5
+```
+
 Recreate the fixture and reproduce the two CLI measurements with:
 
 ```sh
