@@ -35,6 +35,8 @@ expect_error(("--type",), "--type requires a comma-separated list")
 expect_error(("--include",), "--include requires a comma-separated list")
 expect_error(("--exclude",), "--exclude requires a path")
 expect_error(("--sort", "random"), "--sort must be size, path, or type")
+expect_error(("--theme",), "--theme requires blood, dracula, nord, or classic")
+expect_error(("--theme", "ultraviolet"), "--theme must be blood, dracula, nord, or classic")
 expect_error(("--threads",), "--threads requires a positive integer")
 expect_error(("--threads", "0"), "--threads requires a positive integer")
 expect_error(("--threads", "many"), "--threads requires a positive integer")
@@ -80,7 +82,7 @@ with tempfile.TemporaryDirectory(prefix="bloodkill-cli-") as tmp:
     target = root / "node_modules" / "fixture"
     target.mkdir(parents=True)
     (target / "payload").write_bytes(b"cli integration")
-    result = run("--path", str(root), "--type", "node_modules", "--json")
+    result = run("--path", str(root), "--type", "node_modules", "--theme", "classic", "--json")
     assert result.returncode == 0, (result.stdout, result.stderr)
     report = json.loads(result.stdout)
     assert report["errors"] == 0, report

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify custom dependency types appear in the live TUI analytics card."""
+"""Verify the TUI layout, selection marker, and custom type analytics."""
 
 import argparse
 import fcntl
@@ -55,9 +55,25 @@ with tempfile.TemporaryDirectory(prefix="bloodkill-tui-analytics-") as temp:
                 except OSError:
                     break
         assert b"COMPLETE" in data, "TUI scan did not complete"
+        assert b"BLOODKILL" in data, "BloodKill wordmark was not rendered"
+        assert b"DEPENDENCY CLEANUP" in data, "centered logo subtitle was not rendered"
+        assert b"total" in data and b"selected" in data, "scan and selection totals were not rendered"
+        assert b"RECLAIMABLE" not in data, "removed reclaimable card is still rendered"
+        assert b"SELECTED SPACE" not in data, "removed selected-space card is still rendered"
         assert b"LARGEST TYPES" in data, "analytics card was not rendered"
         assert b"target" in data and b"dist" in data, "custom type labels were not rendered"
         assert b"+1 other types" in data, "chart did not report types beyond its top three"
+        os.write(master, b" ")
+        dot_marker = "●".encode()
+        selection_deadline = time.monotonic() + 2
+        while dot_marker not in data and time.monotonic() < selection_deadline:
+            ready, _, _ = select.select([master], [], [], 0.05)
+            if ready:
+                try:
+                    data.extend(os.read(master, 65536))
+                except OSError:
+                    break
+        assert dot_marker in data, "selected dependency row did not show its dot marker"
         os.write(master, b"q")
         process.wait(timeout=5)
         while select.select([master], [], [], 0)[0]:
@@ -73,4 +89,4 @@ with tempfile.TemporaryDirectory(prefix="bloodkill-tui-analytics-") as temp:
             process.wait()
         os.close(master)
 
-print("ok: custom dependency types render in TUI analytics")
+print("ok: layout, selected-folder marker, and custom dependency types render in the TUI")

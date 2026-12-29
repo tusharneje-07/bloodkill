@@ -82,6 +82,7 @@ On a host with Clang 16+, run a scan with:
     bloodkill --exclude /path/to/skip
     bloodkill --threads 8 --no-tui
     bloodkill --sort size
+    bloodkill --theme classic
     bloodkill --json
     bloodkill --dry-run
     bloodkill --clear-cache
@@ -98,7 +99,8 @@ In the TUI, newly discovered rows show `sizing…` until their size walk ends,
 so an in-progress row is not presented as an empty directory. Use arrows or
 j/k to navigate, space to select, d to request deletion,
 `s` to cycle size/path/type sorting, `/` to filter by path/name, and y/n to
-confirm or cancel. --dry-run runs the same confirmation flow but
+confirm or cancel. Press `t` to cycle the blood, dracula, nord, and classic
+themes. --dry-run runs the same confirmation flow but
 does not modify the filesystem.
 
 `--threads N` bounds active root-subtree discovery tasks and size workers in
@@ -109,9 +111,13 @@ not hold that traversal branch while it is measured. The bounded work queue
 applies backpressure if size workers fall behind. Blood's task pool bounds the
 native worker threads; `--threads` bounds the tasks scheduled for each kind of
 work.
-The header shows elapsed scan time and freezes it when traversal and sizing end.
-The analytics card ranks the three largest directory types by apparent bytes,
-including custom names added with `--include` or specified with `--type`.
+The header keeps the app name on the left and scan state on the right. The
+project strip shows directories visited, matches, total and selected apparent
+bytes, and elapsed scan time; elapsed time freezes when traversal and sizing
+end. The dashboard places the three largest directory types beside a centered
+BloodKill wordmark. Selected folders have a dot marker in the list. The type
+summary includes custom names added with `--include` or specified with
+`--type`.
 Relative exclude paths are resolved from the current working directory.
 The deletion confirmation lists selected paths and uses up/down to scroll them.
 `--one-file-system` skips directory subtrees on a different device than the
