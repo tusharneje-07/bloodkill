@@ -368,6 +368,32 @@ was performed, so cold-cache results are not available. The real-project and
 million-entry runs are on the NVMe volume; there is no HDD comparison from
 this host.
 
+### Cold and warm cache benchmark
+
+The opt-in `Cache benchmark` workflow runs on a disposable GitHub-hosted Linux
+runner. It creates 100 `node_modules` directories with 100,000 one-byte files,
+clears kernel page, dentry, and inode caches before each cold trial, then does
+one unmeasured warm-up and three warm trials on the same tree. Every sample
+includes wall time, user/system CPU, peak RSS, scan counts, and apparent bytes;
+the script fails if scan totals change between cache modes. GitHub Actions
+keeps the JSON report as a downloadable `bloodkill-cache-benchmark` artifact.
+
+To reproduce locally, provide a Linux host where a cache flush is authorized
+and use:
+
+```sh
+python3 scripts/create_size_fixture.py .tmp/bench-cache \
+  --projects 100 --packages 1 --files-per-package 1000 --file-size 1
+python3 scripts/bench_cache_modes.py .tmp/bench-cache \
+  --bin .tmp/bloodkill-audit --runs 3 --mode combined \
+  --output .tmp/bench-cache-results.json
+```
+
+`--warm-only` exercises the harness without requesting elevated cache access.
+It emits only warm-cache results and must not be presented as a cold-cache
+measurement. Published cold-cache results are added only after a workflow run
+has produced them.
+
 ### Million-entry scan
 
 Three discovery-only and combined scans used a controlled tree on 2026-12-28
