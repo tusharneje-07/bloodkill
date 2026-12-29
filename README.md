@@ -39,7 +39,7 @@ Then:
 
     blood check
     make lint
-blood test --engine native
+    blood test --engine native
     blood build
 
 ## Install on Linux

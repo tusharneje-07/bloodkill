@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.3 — 2026-12-29
+
 - Add selectable blood, dracula, nord, and classic TUI palettes with live
   switching, a centered BloodKill wordmark, and selected-folder markers.
 - Keep scan progress, elapsed time, and total/selected apparent bytes visible
@@ -14,6 +16,8 @@
 - Add a Linux integration check that mutates thousands of project directories
   during a JSON scan and verifies the scan returns valid output.
 - Test `--one-file-system` against a separate `/dev/shm` mount in Linux CI.
+- Record release 0.1.2 discovery and disk-usage reruns with exact fixture
+  counts, apparent-byte validation, resource usage, and host cache/storage limits.
 
 ## 0.1.2 — 2026-12-28
 
