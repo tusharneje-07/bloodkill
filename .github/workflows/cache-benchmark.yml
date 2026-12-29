@@ -1,0 +1,42 @@
+name: Cache benchmark
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [perf/cold-cache-benchmark]
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install native build tools
+        run: sudo apt-get update && sudo apt-get install -y clang
+      - name: Install Blood toolchain
+        run: |
+          ./install.sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Build release binary
+        run: blood build --release -o /tmp/bloodkill-cache-benchmark
+      - name: Create deterministic scan fixture
+        run: |
+          python3 scripts/create_size_fixture.py "$RUNNER_TEMP/bloodkill-cache-fixture" \
+            --projects 100 --packages 1 --files-per-package 1000 --file-size 1 \
+            --progress-every 0
+      - name: Measure cold and warm filesystem caches
+        run: |
+          python3 scripts/bench_cache_modes.py "$RUNNER_TEMP/bloodkill-cache-fixture" \
+            --bin /tmp/bloodkill-cache-benchmark --runs 3 --mode combined \
+            --output "$RUNNER_TEMP/bloodkill-cache-results.json"
+      - name: Save benchmark results
+        uses: actions/upload-artifact@v4
+        with:
+          name: bloodkill-cache-benchmark
+          path: ${{ runner.temp }}/bloodkill-cache-results.json
+          if-no-files-found: error

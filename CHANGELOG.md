@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add a cache-mode benchmark workflow for repeatable cold and warm scans on a
+  disposable Linux runner, with JSON results saved as an Actions artifact.
+
 ## 0.1.3 — 2026-12-29
 
 - Add selectable blood, dracula, nord, and classic TUI palettes with live
