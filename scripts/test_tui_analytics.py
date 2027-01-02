@@ -56,6 +56,7 @@ with tempfile.TemporaryDirectory(prefix="bloodkill-tui-analytics-") as temp:
                     break
         assert b"COMPLETE" in data, "TUI scan did not complete"
         assert b"BLOODKILL" in data, "BloodKill wordmark was not rendered"
+        assert b"|____/|_|\\___/ \\___/ \\__,_|_|\\_\\_|_|_|" in data, "ASCII logo was not rendered"
         assert b"DEPENDENCY CLEANUP" in data, "centered logo subtitle was not rendered"
         assert b"total" in data and b"selected" in data, "scan and selection totals were not rendered"
         assert b"RECLAIMABLE" not in data, "removed reclaimable card is still rendered"

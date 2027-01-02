@@ -107,16 +107,32 @@ if dua:
 ncdu = resolve("ncdu")
 if ncdu:
     tools.append(("ncdu", ncdu, lambda: [ncdu, "--apparent-size", "-rr", "-0", "-o", "-", str(root)], ncdu_total))
+du = resolve("du")
+if du:
+    def du_total(out: str) -> int:
+        match = re.search(r"(?m)^\s*([0-9]+)(?:\s|$)", out)
+        if not match:
+            raise ValueError(f"du output had no byte total: {out[:160]!r}")
+        return int(match.group(1))
+
+    tools.append(("GNU du", du, lambda: [du, "--apparent-size", "--summarize", "--block-size=1", str(root)], du_total))
 
 expected = apparent_bytes()
-report = {"root": str(root), "expected_apparent_file_bytes": expected, "runs": args.runs, "tools": []}
+measurements = {name: {"timings": [], "resources": [], "totals": []}
+                for name, _, _, _ in tools}
+versions = {}
+warm_totals = {}
 for name, executable, command, parse_total in tools:
     version_run = subprocess.run([executable, "--version"], capture_output=True, text=True)
-    version = (version_run.stdout or version_run.stderr).strip().splitlines()[0]
-    timings = []
-    resources = []
-    totals = []
-    for _ in range(args.runs):
+    versions[name] = (version_run.stdout or version_run.stderr).strip().splitlines()[0]
+    warmup = subprocess.run(command(), capture_output=True, text=True, check=True)
+    warm_totals[name] = parse_total(warmup.stdout)
+
+for run_index in range(args.runs):
+    ordered_tools = list(tools)
+    shift = run_index % len(ordered_tools)
+    ordered_tools = ordered_tools[shift:] + ordered_tools[:shift]
+    for name, executable, command, parse_total in ordered_tools:
         with tempfile.NamedTemporaryFile(prefix="bloodkill-size-time-") as metrics:
             started = time.perf_counter()
             measured = subprocess.run([time_bin, "-f", "%U\\t%S\\t%M", "-o", metrics.name, *command()],
@@ -125,12 +141,28 @@ for name, executable, command, parse_total in tools:
             metrics.seek(0)
             user, system, peak = metrics.read().decode().split()
         total = parse_total(measured.stdout)
-        totals.append(total)
-        timings.append(elapsed)
-        resources.append({"user_seconds": float(user), "system_seconds": float(system), "peak_rss_kib": int(peak)})
+        if total != warm_totals[name]:
+            raise RuntimeError(f"{name} reported inconsistent byte totals between runs")
+        measurement = measurements[name]
+        measurement["totals"].append(total)
+        measurement["timings"].append(elapsed)
+        measurement["resources"].append({"user_seconds": float(user), "system_seconds": float(system), "peak_rss_kib": int(peak)})
+
+report = {
+    "root": str(root),
+    "expected_apparent_file_bytes": expected,
+    "runs": args.runs,
+    "cache_policy": "warm cache; one unmeasured run per tool before timed samples",
+    "tools": [],
+}
+for name, executable, _, _ in tools:
+    measurement = measurements[name]
+    timings = measurement["timings"]
+    resources = measurement["resources"]
+    totals = measurement["totals"]
     report["tools"].append({
         "name": name,
-        "version": version,
+        "version": versions[name],
         "executable": executable,
         "seconds": timings,
         "median_seconds": statistics.median(timings),

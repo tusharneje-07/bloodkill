@@ -30,6 +30,9 @@ fn display_size(item: Match) -> str {
 fn sort_matches(mut matches: Vec<Match>, sort: str) {
     if sort == "path" { matches.sort_by { a, b => a.path.cmp(b.path) } }
     else if sort == "type" { matches.sort_by { a, b => a.name.cmp(b.name) } }
+    else if sort == "age" { matches.sort_by { a, b => b.age_days.cmp(a.age_days) } }
+    else if sort == "age-asc" { matches.sort_by { a, b => a.age_days.cmp(b.age_days) } }
+    else if sort == "size-asc" { matches.sort_by { a, b => a.size.cmp(b.size) } }
     else { matches.sort_by { a, b => b.size.cmp(a.size) } }
 }
 
@@ -244,7 +247,7 @@ fn tui_draw(mut app: TuiState, mut view: tui.View<TuiMsg>) {
 
     // Put the type summary where the reclaimable card used to be, with the logo centered beside it.
     let dashboard = batatui.Layout {
-        constraints: [.Percentage(40), .Fill(1)],
+        constraints: [.Length(if width >= 70 { width * 40 / 100 } else if width > 40 { width - 40 } else { 0 }), .Fill(1)],
         direction: .Horizontal,
         spacing: 1,
     }.split(bands[1])
@@ -271,14 +274,33 @@ fn tui_draw(mut app: TuiState, mut view: tui.View<TuiMsg>) {
 
     let logo_area = dashboard[1]
     if logo_area.h > 0 {
-        let logo = "// BLOODKILL //"
-        let logo_x = if logo_area.w > logo.len() { (logo_area.w - logo.len()) / 2 } else { 0 }
-        let logo_y = if logo_area.h > 2 { (logo_area.h - 2) / 2 } else { 0 }
-        frame.buffer.write(logo_area.row(logo_y).offset(logo_x.to_i64(), 0), logo, batatui.Style { fg: theme_coral(app.theme), add: batatui.BOLD })
-        if logo_area.h > logo_y + 1 {
+        let logo_width = 38u64
+        let logo_lines: Vec<str> = [
+            " ____  _                 _ _  ___ _ _ ",
+            "| __ )| | ___   ___   __| | |/ (_) | |",
+            "|  _ \\| |/ _ \\ / _ \\ / _` | ' /| | | |",
+            "| |_) | | (_) | (_) | (_| | . \\| | | |",
+            "|____/|_|\\___/ \\___/ \\__,_|_|\\_\\_|_|_|",
+        ]
+        if logo_area.w >= logo_width && logo_area.h >= 5 {
+            let logo_x = (logo_area.w - logo_width) / 2
+            let logo_y = (logo_area.h - std.num.min(6u64, logo_area.h)) / 2
+            for i in 0..logo_lines.len() {
+                frame.buffer.write(logo_area.row(logo_y + i).offset(logo_x.to_i64(), 0), logo_lines[i], batatui.Style { fg: theme_coral(app.theme), add: batatui.BOLD })
+            }
             let tagline = "DEPENDENCY CLEANUP"
             let tagline_x = if logo_area.w > tagline.len() { (logo_area.w - tagline.len()) / 2 } else { 0 }
-            frame.buffer.write(logo_area.row(logo_y + 1).offset(tagline_x.to_i64(), 0), tagline, batatui.Style { fg: theme_muted(app.theme) })
+            if logo_area.h > logo_y + 5 { frame.buffer.write(logo_area.row(logo_y + 5).offset(tagline_x.to_i64(), 0), tagline, batatui.Style { fg: theme_muted(app.theme) }) }
+        } else {
+            let logo = "// BLOODKILL //"
+            let logo_x = if logo_area.w > logo.len() { (logo_area.w - logo.len()) / 2 } else { 0 }
+            let logo_y = if logo_area.h > 2 { (logo_area.h - 2) / 2 } else { 0 }
+            frame.buffer.write(logo_area.row(logo_y).offset(logo_x.to_i64(), 0), logo, batatui.Style { fg: theme_coral(app.theme), add: batatui.BOLD })
+            if logo_area.h > logo_y + 1 {
+                let tagline = "DEPENDENCY CLEANUP"
+                let tagline_x = if logo_area.w > tagline.len() { (logo_area.w - tagline.len()) / 2 } else { 0 }
+                frame.buffer.write(logo_area.row(logo_y + 1).offset(tagline_x.to_i64(), 0), tagline, batatui.Style { fg: theme_muted(app.theme) })
+            }
         }
     }
 
@@ -291,7 +313,10 @@ fn tui_draw(mut app: TuiState, mut view: tui.View<TuiMsg>) {
     let summary_x = if width > summary.len() + 14 { width - summary.len() - 1 } else { 12 }
     frame.buffer.write(bands[2].row(0).offset(summary_x.to_i64(), 0), summary, batatui.Style { fg: theme_cream(app.theme) })
     let list_area = bands[3]
-    let header = batatui.row(["DIRECTORY", "AGE", "SIZE"])
+    let header = batatui.row(["DIRECTORY", if app.sort == "age" { "AGE ↓" } else if app.sort == "age-asc" { "AGE ↑" } else { "AGE" }, if app.sort == "size" { "SIZE ↓" } else if app.sort == "size-asc" { "SIZE ↑" } else { "SIZE" }])
+    let header_cols = batatui.Layout { direction: .Horizontal, constraints: [.Fill(1), .Length(8), .Length(12)], spacing: 2 }.split(batatui.rect(list_area.x + std.num.min(2u64, list_area.w), list_area.y, if list_area.w > 2 { list_area.w - 2 } else { 0 }, std.num.min(1u64, list_area.h)))
+    app.age_header = header_cols[1]
+    app.size_header = header_cols[2]
     header.style = batatui.Style { fg: theme_ink(app.theme), bg: theme_peach(app.theme), add: batatui.BOLD }
     let rows: Vec<batatui.Row> = []
     for ix in visible {
@@ -332,8 +357,8 @@ fn tui_draw(mut app: TuiState, mut view: tui.View<TuiMsg>) {
 
     if app.confirm {
         let max_dialog_h = if area.h > 6 { area.h - 4 } else { area.h }
-        let dialog_h = std.num.min(app.selected.len() + 4, max_dialog_h)
-        let dialog_w = if area.w > 2 { area.w - 2 } else { area.w }
+        let dialog_h = std.num.min(app.selected.len() + 8, max_dialog_h)
+        let dialog_w = std.num.min(88u64, if area.w > 4 { area.w - 4 } else { area.w })
         let dialog = area.centered(dialog_w, dialog_h)
         let box = batatui.Block {
             title: if app.dry_run { " DRY RUN · CONFIRM CLEANUP " } else { " CONFIRM CLEANUP " },
@@ -341,21 +366,25 @@ fn tui_draw(mut app: TuiState, mut view: tui.View<TuiMsg>) {
             style: batatui.Style { fg: theme_cream(app.theme), bg: theme_wine(app.theme) },
             border_style: batatui.Style { fg: theme_coral(app.theme) },
         }
+        frame.buffer.clear(area)
+        frame.buffer.paint(area, batatui.Style { fg: theme_muted(app.theme), bg: theme_ink(app.theme) })
+        frame.buffer.clear(dialog)
+        frame.buffer.paint(dialog, batatui.Style { fg: theme_cream(app.theme), bg: theme_wine(app.theme) })
         box.render(dialog, mut frame.buffer)
-        let inner = box.inner(dialog)
+        let inner = box.inner(dialog).inner(2, 1)
         frame.buffer.write(inner.row(0), "${app.selected.len()} directories · ${human_size(selected_size)}", batatui.Style { fg: theme_peach(app.theme), add: batatui.BOLD })
-        let path_rows = if inner.h > 2 { inner.h - 2 } else { 1 }
+        let path_rows = if inner.h > 3 { inner.h - 3 } else { 0 }
         let max_offset = if app.selected.len() > path_rows { app.selected.len() - path_rows } else { 0 }
         if app.confirm_offset > max_offset { app.confirm_offset = max_offset }
         let paths = confirmation_paths(app, app.confirm_offset, path_rows)
         let shown: u64 = 0
         for path in paths {
-            frame.buffer.write(inner.row(1 + shown), path, batatui.Style { fg: theme_cream(app.theme) })
+            frame.buffer.write(inner.row(2 + shown), path, batatui.Style { fg: theme_cream(app.theme) })
             shown += 1
         }
         let first = app.confirm_offset + 1
         let last = std.num.min(app.selected.len(), app.confirm_offset + path_rows)
-        frame.buffer.write(inner.row(inner.h - 1), "${first}-${last}/${app.selected.len()} · ↑↓ paths · Y confirm · N cancel", batatui.Style { fg: theme_peach(app.theme) })
+        frame.buffer.write(inner.row(if inner.h > 0 { inner.h - 1 } else { 0 }), "${first}-${last}/${app.selected.len()} · ↑↓ · Y confirm · Esc/N cancel", batatui.Style { fg: theme_peach(app.theme) })
     }
 
     emit_batatui(mut view, frame)
@@ -369,13 +398,16 @@ fn cleanup_draw(mut app: CleanupState, mut view: tui.View<TuiMsg>) {
     let frame = batatui.Frame { buffer: batatui.Buffer.new(area), count: app.frame }
     frame.buffer.paint(area, batatui.Style { fg: theme_cream(app.theme), bg: theme_ink(app.theme) })
     let block = batatui.Block {
-        title: if app.dry_run { " BLOODKILL · DRY RUN " } else { " BLOODKILL · CLEANUP " },
+        title: if app.finished { " CLEANUP REPORT " } else if app.dry_run { " BLOODKILL · DRY RUN " } else { " BLOODKILL · CLEANUP " },
         kind: .Rounded,
         style: batatui.Style { fg: theme_cream(app.theme), bg: theme_wine(app.theme) },
         border_style: batatui.Style { fg: theme_coral(app.theme) },
     }
-    block.render(area, mut frame.buffer)
-    let inner = block.inner(area)
+    let dialog = area.centered(std.num.min(88u64, if area.w > 4 { area.w - 4 } else { area.w }), std.num.min(10u64, area.h))
+    frame.buffer.clear(dialog)
+    frame.buffer.paint(dialog, batatui.Style { fg: theme_cream(app.theme), bg: theme_wine(app.theme) })
+    block.render(dialog, mut frame.buffer)
+    let inner = block.inner(dialog).inner(1, 0)
     let pulse = match app.frame % 4 { 0 => "◈", 1 => "◆", 2 => "◇", _ => "◆" }
     let status = if app.finished { "CLEANUP COMPLETE" } else if app.dry_run { "PREVIEWING SELECTED DIRECTORIES" } else { "REMOVING SELECTED DIRECTORIES" }
     frame.buffer.write(inner.row(0), "$pulse  $status", batatui.Style { fg: theme_coral(app.theme), add: batatui.BOLD })
@@ -402,8 +434,8 @@ fn cleanup_draw(mut app: CleanupState, mut view: tui.View<TuiMsg>) {
         }
     }
     if inner.h > 5 { frame.buffer.write(inner.row(4), "✓ $deleted removed · ◇ $would_delete previewed · ! $failed failed", batatui.Style { fg: theme_peach(app.theme) }) }
-    let footer = if app.finished { " q  close  ·  estimates use apparent file bytes " } else { "  cleanup runs in the background · please wait  " }
-    frame.buffer.write(inner.row(inner.h - 1), footer, batatui.Style { fg: theme_ink(app.theme), bg: theme_peach(app.theme), add: batatui.BOLD })
+    let footer = if app.finished { " Esc close · estimates use apparent file bytes " } else { "  cleanup runs in the background · please wait  " }
+    frame.buffer.write(inner.row(if inner.h > 0 { inner.h - 1 } else { 0 }), footer, batatui.Style { fg: theme_ink(app.theme), bg: theme_peach(app.theme), add: batatui.BOLD })
     emit_batatui(mut view, frame)
 }
 
@@ -475,12 +507,23 @@ fn cleanup_event(mut app: CleanupState, ev: terminal.Event, _input: [u8]) -> tui
 }
 
 fn tui_event(mut app: TuiState, ev: terminal.Event, _input: [u8]) -> tui.Action {
+    if ev is terminal.Event.Mouse { kind, button, col, row, .. } {
+        if kind == terminal.MOUSE_PRESS && button == 0 && !app.confirm && !app.searching {
+            if app.age_header.contains(col.to_u64(), row.to_u64()) {
+                app.sort = if app.sort == "age" { "age-asc" } else { "age" }
+            } else if app.size_header.contains(col.to_u64(), row.to_u64()) {
+                app.sort = if app.sort == "size" { "size-asc" } else { "size" }
+            } else { return tui.Action.None }
+            app.sort_dirty = true
+            app.cursor = 0
+            return tui.Action.Redraw
+        }
+    }
     if ev is terminal.Event.Key { code, kind, .. } {
         if kind == terminal.KEY_RELEASE { return tui.Action.None }
-        if !app.searching && (code == 'q' || code == terminal.KEY_ESCAPE) { return tui.Action.Quit }
         if app.confirm {
             if code == 'y' || code == 'Y' { app.confirmed = true; return tui.Action.Quit }
-            if code == 'n' || code == 'N' { app.confirm = false; app.confirm_offset = 0; return tui.Action.Redraw }
+            if code == 'n' || code == 'N' || code == terminal.KEY_ESCAPE { app.confirm = false; app.confirm_offset = 0; return tui.Action.Redraw }
             if code == terminal.KEY_UP || code == 'k' {
                 if app.confirm_offset > 0 { app.confirm_offset -= 1; return tui.Action.Redraw }
             }
@@ -489,6 +532,7 @@ fn tui_event(mut app: TuiState, ev: terminal.Event, _input: [u8]) -> tui.Action 
             }
             return tui.Action.None
         }
+        if !app.searching && (code == 'q' || code == terminal.KEY_ESCAPE) { return tui.Action.Quit }
         if app.searching {
             if code == terminal.KEY_ESCAPE { app.searching = false; app.filter = ""; app.cursor = 0; return tui.Action.Redraw }
             if code == terminal.KEY_ENTER { app.searching = false; return tui.Action.Redraw }

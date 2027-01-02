@@ -17,13 +17,18 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError } {
             sort_matches(mut state.matches, config.sort)
             output(state, config)?
         } else {
-            let app = run_tui(config, config.dry_run)
-            if app.confirmed {
-                let report = run_cleanup_tui(app, config.dry_run)
-                if config.dry_run {
-                    std.sys.Stdio.write_out("dry-run: ${report.would_delete} directories, ${human_size(report.apparent_bytes)} apparent bytes would be removed; ${report.errors} skipped\n")?
-                } else {
-                    std.sys.Stdio.write_out("cleanup: deleted ${report.deleted} directories, ${human_size(report.apparent_bytes)} apparent bytes removed; ${report.errors} skipped\n")?
+            loop {
+                let app = run_tui(config, config.dry_run)
+                if !app.confirmed { break }
+                config.theme = app.theme.clone()
+                config.sort = app.sort.clone()
+                {
+                    let report = run_cleanup_tui(app, config.dry_run)
+                    if config.dry_run {
+                        std.sys.Stdio.write_out("dry-run: ${report.would_delete} directories, ${human_size(report.apparent_bytes)} apparent bytes would be removed; ${report.errors} skipped\n")?
+                    } else {
+                        std.sys.Stdio.write_out("cleanup: deleted ${report.deleted} directories, ${human_size(report.apparent_bytes)} apparent bytes removed; ${report.errors} skipped\n")?
+                    }
                 }
             }
         }
