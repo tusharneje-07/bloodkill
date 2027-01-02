@@ -24,12 +24,12 @@ The current implementation includes:
 - reproducible comparisons with fd, npkill, BunKill, depsclean, cleandev,
   GNU du, dust, gdu, dua-cli, and ncdu.
 
-The measurements in BENCHMARKS.md separate exact-path discovery, cleanup-style
-scans, and general disk-usage traversal. They are limited to the workloads,
-tool versions, and host recorded there. The reports verify matching paths and
-identify tools whose byte totals include additional directory metadata.
-Cold-cache runs and HDD comparisons remain open benchmark work; BloodKill
-makes no general speed ranking claim.
+The measurements in [BENCHMARKS.md](BENCHMARKS.md) (see [Benchmarks](#benchmarks))
+separate exact-path discovery, cleanup-style scans, and general disk-usage
+traversal. They are limited to the workloads, tool versions, and host recorded
+there. The reports verify matching paths and identify tools whose byte totals
+include additional directory metadata. Cold-cache runs and HDD comparisons
+remain open benchmark work; BloodKill makes no general speed ranking claim.
 
 ## Build
 
@@ -141,6 +141,52 @@ theme and sort order. BloodKill also prints the deleted and skipped counts
 after terminal restoration. The apparent-byte
 estimate is measured immediately before cleanup; it is not allocated-block or
 guaranteed physical-reclaim accounting.
+
+## Benchmarks
+
+These measurements are warm-cache median wall times from the recorded Linux
+x86_64 NVMe (NTFS3) host in [BENCHMARKS.md](BENCHMARKS.md) (7 runs per row).
+They include process startup and output capture, and the comparison includes
+npkill. See the benchmark report for full raw samples, tool versions, and
+measurement limits.
+
+### BloodKill vs npkill
+
+| Measurement | BloodKill | npkill | Relative to BloodKill |
+|---|---:|---:|---:|
+| Directory discovery, fixture (64 targets, same path set) | 14.34 ms | 200.86 ms | 14.01x slower |
+| Directory discovery, real local Projects tree (1,927 targets, same path set) | 123.63 ms | 347.38 ms | 2.81x slower |
+| Cleanup scan with size/metadata, fixture (64 targets, same path set) | 5.79 ms | 174.06 ms | 30.04x slower |
+
+For the cleanup-scan row, npkill reported 39,845,888 bytes vs the 33,554,432
+apparent file-byte reference (different size accounting), so this is an
+end-to-end scan comparison, not a size-equivalent ranking.
+
+### Discovery time vs npkill
+
+```mermaid
+xychart-beta
+    title "Discovery time vs npkill (median ms, lower is better)"
+    x-axis ["Fixture (64 targets)", "Real Projects tree (1,927 targets)"]
+    y-axis "Median wall time (ms)" 0 --> 400
+    bar "BloodKill" [14.34, 123.63]
+    bar "npkill" [200.86, 347.38]
+```
+
+### Cleanup scan time
+
+```mermaid
+xychart-beta
+    title "Cleanup scan time (median ms, lower is better)"
+    x-axis ["BloodKill", "depsclean", "BunKill", "npkill", "cleandev"]
+    y-axis "Median wall time (ms)" 0 --> 240
+    bar [5.79, 17.19, 56.75, 174.06, 214.23]
+```
+
+Values are measured medians from the release 0.1.3 comparison in
+[BENCHMARKS.md](BENCHMARKS.md). The cleanup-scan tools used non-destructive
+output modes and returned the same 64 target paths; npkill's reported byte
+total differs from the regular-file apparent-byte reference (see note above).
 
 ## Size semantics
 
