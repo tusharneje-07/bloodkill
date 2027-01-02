@@ -4,6 +4,55 @@ BloodKill is a dependency-directory scanner and cleanup utility written in
 [Blood](https://blood-lang.org/). It is intended as a fast, safety-first
 alternative to npkill, with Linux as the initial target.
 
+## Benchmarks
+
+Freshly measured warm-cache median wall times on this Linux x86_64 NVMe
+(NTFS3) host (2027-01-02, 7 runs per row, one unmeasured warm-up run per tool).
+Times include process startup and output capture, and every row verified
+identical canonical target path sets. See [BENCHMARKS.md](BENCHMARKS.md) for
+the full cross-tool suite, raw samples, tool versions, and measurement limits.
+
+### Discovery time vs npkill
+
+```mermaid
+xychart-beta
+    title "Discovery time vs npkill (median ms, lower is better)"
+    x-axis ["Fixture (64 targets)", "Real Projects tree (1,922 targets)"]
+    y-axis "Median wall time (ms)" 0 --> 380
+    bar "BloodKill" [14.82, 118.38]
+    bar "npkill" [205.45, 336.73]
+```
+
+### Cleanup scan time vs npkill
+
+```mermaid
+xychart-beta
+    title "Cleanup scan time vs npkill (median ms, lower is better)"
+    x-axis ["BloodKill", "npkill"]
+    y-axis "Median wall time (ms)" 0 --> 220
+    bar [6.62, 186.22]
+```
+
+### BloodKill vs npkill
+
+| Measurement | BloodKill | npkill | Relative to BloodKill |
+|---|---:|---:|---:|
+| Directory discovery, fixture (64 targets, same path set) | 14.82 ms | 205.45 ms | 13.87x slower |
+| Directory discovery, real local Projects tree (1,922 targets, same path set) | 118.38 ms | 336.73 ms | 2.84x slower |
+| Cleanup scan with size/metadata, fixture (64 targets, same path set) | 6.62 ms | 186.22 ms | 28.14x slower |
+
+On the discovery fixture, `fd` returned the same 64 paths with a median wall
+time of **18.63 ms** (1.26x relative to BloodKill). For the cleanup-scan row,
+npkill reported 39,845,888 bytes vs the 33,554,432 apparent file-byte reference
+(different size accounting), so this is an end-to-end scan comparison, not a
+size-equivalent ranking.
+
+Values above were measured directly on 2027-01-02 using
+`scripts/bench_discovery_compare.py` and `scripts/bench_cleanup_compare.py`.
+For the broader release 0.1.3 cross-tool comparison (including `depsclean`,
+`BunKill`, `cleandev`, `GNU du`, `dust`, `gdu`, `dua-cli`, and `ncdu`), see
+[BENCHMARKS.md](BENCHMARKS.md).
+
 ## Status
 
 The current implementation includes:
@@ -141,55 +190,6 @@ theme and sort order. BloodKill also prints the deleted and skipped counts
 after terminal restoration. The apparent-byte
 estimate is measured immediately before cleanup; it is not allocated-block or
 guaranteed physical-reclaim accounting.
-
-## Benchmarks
-
-Freshly measured warm-cache median wall times on this Linux x86_64 NVMe
-(NTFS3) host (2027-01-02, 7 runs per row, one unmeasured warm-up run per tool).
-Times include process startup and output capture, and every row verified
-identical canonical target path sets. See [BENCHMARKS.md](BENCHMARKS.md) for
-the full cross-tool suite, raw samples, tool versions, and measurement limits.
-
-### BloodKill vs npkill
-
-| Measurement | BloodKill | npkill | Relative to BloodKill |
-|---|---:|---:|---:|
-| Directory discovery, fixture (64 targets, same path set) | 14.82 ms | 205.45 ms | 13.87x slower |
-| Directory discovery, real local Projects tree (1,922 targets, same path set) | 118.38 ms | 336.73 ms | 2.84x slower |
-| Cleanup scan with size/metadata, fixture (64 targets, same path set) | 6.62 ms | 186.22 ms | 28.14x slower |
-
-On the discovery fixture, `fd` returned the same 64 paths with a median wall
-time of **18.63 ms** (1.26x relative to BloodKill). For the cleanup-scan row,
-npkill reported 39,845,888 bytes vs the 33,554,432 apparent file-byte reference
-(different size accounting), so this is an end-to-end scan comparison, not a
-size-equivalent ranking.
-
-### Discovery time vs npkill
-
-```mermaid
-xychart-beta
-    title "Discovery time vs npkill (median ms, lower is better)"
-    x-axis ["Fixture (64 targets)", "Real Projects tree (1,922 targets)"]
-    y-axis "Median wall time (ms)" 0 --> 380
-    bar "BloodKill" [14.82, 118.38]
-    bar "npkill" [205.45, 336.73]
-```
-
-### Cleanup scan time vs npkill
-
-```mermaid
-xychart-beta
-    title "Cleanup scan time vs npkill (median ms, lower is better)"
-    x-axis ["BloodKill", "npkill"]
-    y-axis "Median wall time (ms)" 0 --> 220
-    bar [6.62, 186.22]
-```
-
-Values above were measured directly on 2027-01-02 using
-`scripts/bench_discovery_compare.py` and `scripts/bench_cleanup_compare.py`.
-For the broader release 0.1.3 cross-tool comparison (including `depsclean`,
-`BunKill`, `cleandev`, `GNU du`, `dust`, `gdu`, `dua-cli`, and `ncdu`), see
-[BENCHMARKS.md](BENCHMARKS.md).
 
 ## Size semantics
 
